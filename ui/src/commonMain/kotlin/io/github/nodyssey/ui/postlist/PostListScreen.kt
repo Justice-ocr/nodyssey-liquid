@@ -1,5 +1,13 @@
 package io.github.nodyssey.ui.postlist
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,7 +16,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,22 +28,22 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
@@ -44,11 +51,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -64,23 +71,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.ItemSnapshotList
 import androidx.paging.LoadState
 import androidx.paging.PagingData
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
 import io.github.nodyssey.core.ActiveSite
 import io.github.nodyssey.core.NodeSeekSite
@@ -88,33 +102,48 @@ import io.github.nodyssey.core.Site
 import io.github.nodyssey.data.Board
 import io.github.nodyssey.data.FeedPost
 import io.github.nodyssey.data.OfflineFirstPostRepository
+import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.model.FeedSort
 import io.github.nodyssey.model.PostSummary
 import io.github.nodyssey.ui.common.BoardTag
+import io.github.nodyssey.ui.common.CollapsedRailAction
+import io.github.nodyssey.ui.common.CollapsedRailActionButton
 import io.github.nodyssey.ui.common.CollapsingHeader
 import io.github.nodyssey.ui.common.EmptyFeedState
 import io.github.nodyssey.ui.common.FeedSortOrder
 import io.github.nodyssey.ui.common.JumpDestination
+import io.github.nodyssey.ui.common.LocalDisplayDensity
 import io.github.nodyssey.ui.common.LocalFloatingBottomBarHeight
+import io.github.nodyssey.ui.common.LocalIosPad
+import io.github.nodyssey.ui.common.LocalKeepBottomBarVisibleOnScroll
 import io.github.nodyssey.ui.common.LocalThreadTransition
 import io.github.nodyssey.ui.common.NavigationBarScrollConnection
 import io.github.nodyssey.ui.common.NavigationDirectionThreshold
 import io.github.nodyssey.ui.common.PageJumpRail
 import io.github.nodyssey.ui.common.PageJumpSheet
+import io.github.nodyssey.ui.common.PagingRefreshTopCoordinator
 import io.github.nodyssey.ui.common.PostBadges
 import io.github.nodyssey.ui.common.PostReplyStat
-import io.github.nodyssey.ui.common.SelectableMenuItem
+import io.github.nodyssey.ui.common.ReportOverlayBottomClearance
 import io.github.nodyssey.ui.common.SiteErrorState
-import io.github.nodyssey.ui.common.SortMenuItem
 import io.github.nodyssey.ui.common.THREAD_ORIGIN_FEED
+import io.github.nodyssey.ui.common.TabScaffold
 import io.github.nodyssey.ui.common.UserNoteTag
-import io.github.nodyssey.ui.common.bottomWithFloatingBar
+import io.github.nodyssey.ui.common.arm
+import io.github.nodyssey.ui.common.boardFamilyColors
+import io.github.nodyssey.ui.common.boardFamilyOf
 import io.github.nodyssey.ui.common.collectPagesAtRest
 import io.github.nodyssey.ui.common.compactCount
+import io.github.nodyssey.ui.common.hangFirstLineStart
+import io.github.nodyssey.ui.common.isRefreshIdle
+import io.github.nodyssey.ui.common.labelRes
+import io.github.nodyssey.ui.common.leadingPunctuationHang
 import io.github.nodyssey.ui.common.postCardTitleStyle
 import io.github.nodyssey.ui.common.readMarkCardColor
 import io.github.nodyssey.ui.common.readMarkTitleColor
 import io.github.nodyssey.ui.common.readMarkTitleWeight
+import io.github.nodyssey.ui.common.refreshError
+import io.github.nodyssey.ui.common.rememberPagingRefreshScrollToTop
 import io.github.nodyssey.ui.common.settleOn
 import io.github.nodyssey.ui.common.sharedThreadAuthor
 import io.github.nodyssey.ui.common.sharedThreadAvatar
@@ -122,20 +151,25 @@ import io.github.nodyssey.ui.common.sharedThreadBoard
 import io.github.nodyssey.ui.common.sharedThreadTitle
 import io.github.nodyssey.ui.common.shortMessage
 import io.github.nodyssey.ui.common.siteErrorRecovery
+import io.github.nodyssey.ui.common.siteTimeLabel
 import io.github.nodyssey.ui.common.snackbarDuration
 import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.common.withoutBottom
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_create_post
+import io.github.nodyssey.ui.resources.action_refresh
+import io.github.nodyssey.ui.resources.action_retry
 import io.github.nodyssey.ui.resources.action_scroll_to_top
 import io.github.nodyssey.ui.resources.action_sort
 import io.github.nodyssey.ui.resources.action_switch_site
+import io.github.nodyssey.ui.resources.action_view_latest_in_web
 import io.github.nodyssey.ui.resources.feed_page_size_note
 import io.github.nodyssey.ui.resources.home_search_hint
 import io.github.nodyssey.ui.resources.page_jump_newest
 import io.github.nodyssey.ui.resources.post_badge_pinned
 import io.github.nodyssey.ui.resources.post_last_reply_by
 import io.github.nodyssey.ui.resources.post_view_count
+import io.github.nodyssey.ui.resources.security_check_stale_banner
 import io.github.nodyssey.ui.resources.site_switch_next_launch
 import io.github.nodyssey.ui.resources.site_switch_separate_sessions
 import io.github.nodyssey.ui.resources.site_switch_signed_in_as
@@ -143,31 +177,43 @@ import io.github.nodyssey.ui.resources.tab_profile
 import io.github.nodyssey.ui.settings.rememberSiteSwitch
 import io.github.nodyssey.ui.settings.siteSwitchRestartsApp
 import io.github.nodyssey.ui.theme.liquid.ThemeToggleButton
-import io.github.plaza.core.TimeFormat
+import io.github.plaza.core.net.SiteError
+import io.github.plaza.designsys.component.AdaptiveGlassButton
+import io.github.plaza.designsys.component.AdaptivePullToRefreshBox
 import io.github.plaza.designsys.component.AppendSpinner
 import io.github.plaza.designsys.component.AvatarShape
+import io.github.plaza.designsys.component.GlassAction
+import io.github.plaza.designsys.component.GlassDropdownMenu
+import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerCardGap
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.MetaStat
+import io.github.plaza.designsys.component.MetaText
 import io.github.plaza.designsys.component.PlazaExtendedFab
 import io.github.plaza.designsys.component.PlazaFabHeight
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.component.PrefetchAvatars
+import io.github.plaza.designsys.component.SelectableMenuItem
 import io.github.plaza.designsys.component.SkeletonBar
+import io.github.plaza.designsys.component.TonalTagVerticalPadding
 import io.github.plaza.designsys.component.UserAvatar
+import io.github.plaza.designsys.component.rememberPlatformHaptics
+import io.github.plaza.designsys.component.rememberReadingFlingBehavior
+import io.github.plaza.designsys.component.tonalTagTextStyle
 import io.github.plaza.designsys.theme.LocalLiquidGlassBackdrop
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Sizes
 import io.github.plaza.designsys.theme.Spacing
-import io.github.plaza.designsys.theme.cardBorder
-import io.github.plaza.designsys.theme.cardBorderStroke
-import io.github.plaza.designsys.theme.cardShadow
+import io.github.plaza.designsys.theme.cardOutline
+import io.github.plaza.designsys.theme.cardOutlineStroke
+import io.github.plaza.designsys.theme.controlShadow
 import io.github.plaza.designsys.theme.liquidGlassBackdropSource
-import io.github.plaza.designsys.theme.readableWidth
 import io.github.plaza.designsys.theme.rememberLiquidGlassBackdrop
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -189,6 +235,8 @@ fun PostListRoute(
     onSearch: () -> Unit,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
+    /** Opens a readable page in the in-app browser — distinct from [onVerify]'s challenge run. */
+    onOpenBrowser: (String) -> Unit,
     modifier: Modifier = Modifier,
     onAccountClick: () -> Unit = {},
     onNavigationBarHiddenChanged: (Boolean) -> Unit = {},
@@ -215,6 +263,7 @@ fun PostListRoute(
         // wrong in fact — for 综合 that URL is `/`, the one path NodeSeek does not challenge, so
         // 去验证 opened an ordinary home page and no pass was ever issued.
         onRecoverInBrowser = onVerify,
+        onOpenBrowser = onOpenBrowser,
         modifier = modifier,
         onNavigationBarHiddenChanged = onNavigationBarHiddenChanged,
         reselectRequests = reselectRequests,
@@ -244,6 +293,8 @@ fun PostListScreen(
     onSortChange: (FeedSort) -> Unit,
     onSignInClick: () -> Unit,
     onRecoverInBrowser: (String) -> Unit,
+    /** Opens a page to read rather than a challenge to solve — the security check's way out. */
+    onOpenBrowser: (String) -> Unit,
     modifier: Modifier = Modifier,
     /**
      * Reloads the feed from a page it is not currently holding. Only 首页翻页栏 calls it, and only
@@ -433,6 +484,29 @@ fun PostListScreen(
      * the list had just restored. A tap that happened before the thread was opened is not a request
      * to scroll after returning from it.
      */
+    // Holds each board+sort's refresh-to-top coordinator above the HorizontalPager so switching
+    // boards and letting the pager dispose an off-screen `BoardFeed` never drops a pending snap
+    // request (whether triggered from pull-to-refresh inside the page or from outer chrome).
+    val refreshCoordinators =
+        remember { mutableMapOf<Pair<String?, FeedSort>, PagingRefreshTopCoordinator<FeedPost>>() }
+    fun refreshCoordinator(
+        slug: String?,
+        sort: FeedSort,
+        initialSnapshot: ItemSnapshotList<FeedPost>,
+    ): PagingRefreshTopCoordinator<FeedPost> =
+        refreshCoordinators.getOrPut(slug to sort) {
+            PagingRefreshTopCoordinator(
+                initialSnapshot = initialSnapshot,
+                itemKey = { it.summary.postId },
+            )
+        }
+    fun markRefreshScrollToTop(slug: String?) {
+        refreshCoordinator(slug, state.sort, posts.itemSnapshotList).arm(posts)
+    }
+    fun cancelRefreshScrollToTop(slug: String?) {
+        refreshCoordinators[slug to state.sort]?.cancel()
+    }
+
     var answeredRequest by rememberSaveable { mutableIntStateOf(reselectRequests) }
     LaunchedEffect(reselectRequests) {
         if (reselectRequests != answeredRequest) {
@@ -442,12 +516,83 @@ fun PostListScreen(
              * the pull-to-refresh spinner is already turning while the list animates back — asking
              * for it after the animation would leave the tap looking unanswered for its whole length.
              */
+            markRefreshScrollToTop(state.categorySlug)
             posts.refresh()
             scrollToTop()
         }
     }
 
     val refreshState = posts.loadState.refresh
+    // Only show a spinner on the collapsed refresh pill for a refresh the user explicitly triggered
+    // from this button. Binding directly to `posts.loadState.refresh` turned the button into a
+    // disabled spinner on cold start / TTL background refreshes or Room invalidations before the
+    // user ever tapped it. Keyed on board + sort (not `startPage`) so refreshing from a later page
+    // does not drop the flag when `onGoToPage(FIRST_PAGE)` resets `startPage` back to 1.
+    var manualRefreshPending by remember(state.categorySlug, state.sort) {
+        mutableStateOf(false)
+    }
+    var awaitingFirstPageReset by remember(state.categorySlug, state.sort) {
+        mutableStateOf(false)
+    }
+    var sawManualRefreshLoading by remember(state.categorySlug, state.sort) {
+        mutableStateOf(false)
+    }
+    LaunchedEffect(manualRefreshPending, awaitingFirstPageReset, state.startPage, refreshState) {
+        if (!manualRefreshPending) {
+            awaitingFirstPageReset = false
+            sawManualRefreshLoading = false
+            return@LaunchedEffect
+        }
+        if (awaitingFirstPageReset) {
+            if (state.startPage == FIRST_PAGE) {
+                awaitingFirstPageReset = false
+            } else {
+                delay(MANUAL_REFRESH_LOADING_GRACE_MILLIS)
+                if (state.startPage != FIRST_PAGE) {
+                    manualRefreshPending = false
+                    awaitingFirstPageReset = false
+                }
+            }
+            return@LaunchedEffect
+        }
+        if (refreshState is LoadState.Loading) {
+            sawManualRefreshLoading = true
+        } else if (sawManualRefreshLoading) {
+            manualRefreshPending = false
+            sawManualRefreshLoading = false
+        } else {
+            delay(MANUAL_REFRESH_LOADING_GRACE_MILLIS)
+            if (posts.loadState.refresh !is LoadState.Loading) {
+                manualRefreshPending = false
+            }
+        }
+    }
+    val pressHaptics = rememberPlatformHaptics()
+    val refreshFeed: () -> Unit = {
+        pressHaptics.refreshTriggered()
+        val resetToFirstPage = state.startPage > FIRST_PAGE
+        manualRefreshPending = true
+        awaitingFirstPageReset = resetToFirstPage
+        sawManualRefreshLoading = !resetToFirstPage && refreshState is LoadState.Loading
+        // A window opened at a later page has no page-one rows to scroll to; resetting to page one
+        // swaps in a fresh page-one pager instead of refreshing the offset window.
+        if (resetToFirstPage) {
+            onGoToPage(FIRST_PAGE)
+        } else {
+            markRefreshScrollToTop(state.categorySlug)
+            posts.refresh()
+        }
+        scope.launch { scrollToTop() }
+    }
+    val collapsedRefreshAction =
+        CollapsedRailAction(
+            label = Res.string.action_refresh,
+            icon = Icons.Default.Refresh,
+            nativeSymbol = "arrow.clockwise",
+            onClick = refreshFeed,
+            loading = manualRefreshPending && !awaitingFirstPageReset && refreshState is LoadState.Loading,
+            emphasized = true,
+        )
 
     /*
      * A refresh that failed onto rows already on screen.
@@ -472,15 +617,27 @@ fun PostListScreen(
             ?.takeIf { posts.itemCount > 0 }
             ?.error
             ?.toSiteError()
-    val staleRefreshMessage = staleRefreshError?.shortMessage()
+    // The site's check over a cached feed says just that, and offers the page rather than 重试 —
+    // which earns the same refusal for as long as the check stands.
+    val staleBanner = stringResource(Res.string.security_check_stale_banner)
+    val viewLatest = stringResource(Res.string.action_view_latest_in_web)
+    val retryLabel = stringResource(Res.string.action_retry)
+    val staleRefreshMessage =
+        if (staleRefreshError is SiteError.SecurityCheck) staleBanner else staleRefreshError?.shortMessage()
     val staleRefreshAction =
         staleRefreshError?.let { error ->
             siteErrorRecovery(
                 error = error,
                 onVerify = onRecoverInBrowser,
                 onSignIn = onSignInClick,
-                onRetry = posts::refresh,
-            )
+                onRetry = {
+                    markRefreshScrollToTop(state.categorySlug)
+                    posts.refresh()
+                },
+                onOpenBrowser = onOpenBrowser,
+            )?.let { action ->
+                if (error is SiteError.SecurityCheck && action.label != retryLabel) action.copy(label = viewLatest) else action
+            }
         }
     LaunchedEffect(staleRefreshMessage) {
         val error = staleRefreshError ?: return@LaunchedEffect
@@ -489,7 +646,7 @@ fun PostListScreen(
             snackbarHostState.showSnackbar(
                 message = message,
                 actionLabel = staleRefreshAction?.label,
-                duration = snackbarDuration(error),
+                duration = snackbarDuration(error, hasAction = staleRefreshAction != null),
             )
         if (result == SnackbarResult.ActionPerformed) staleRefreshAction?.onClick?.invoke()
     }
@@ -544,6 +701,9 @@ fun PostListScreen(
      * Anything else — a jump, and a jump is what it gets.
      */
     fun goToPage(target: Int) {
+        if (target > FIRST_PAGE) {
+            cancelRefreshScrollToTop(state.categorySlug)
+        }
         scope.launch {
             onFindPageRow(target)?.takeIf { it < posts.itemCount }?.let { index ->
                 listState.animateScrollToItem(index)
@@ -566,38 +726,68 @@ fun PostListScreen(
                     return@launch
                 }
             }
+            manualRefreshPending = false
+            awaitingFirstPageReset = false
+            sawManualRefreshLoading = false
             onGoToPage(target)
         }
     }
 
     val feedBackdrop = rememberLiquidGlassBackdrop(LocalPlazaLayers.current.page)
+    val floatingBottomBarHeight = LocalFloatingBottomBarHeight.current
+    // Track the retracting/reappearing floating navigation bar with the same spatial spec so
+    // scroll-collapsing the controls never drops them ahead of the bar itself.
+    val keepBottomBarVisible = LocalKeepBottomBarVisibleOnScroll.current
+    val targetBottomBarClearance =
+        if (keepBottomBarVisible || !navigationBarHidden || (showPageBar && showPageSheet)) floatingBottomBarHeight else 0.dp
+    // Measure the whole stack (including refresh or page keys) inside the animated navigation padding.
+    val density = LocalDensity.current
+    var controlsHeight by remember { mutableStateOf(PlazaFabHeight) }
+    val measureControls = Modifier.onSizeChanged { controlsHeight = with(density) { it.height.toDp() } }
+    val animatedBottomBarClearance = animateDpAsState(
+        targetValue = targetBottomBarClearance,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "feedFloatingBarClearance",
+    )
+    // Expressive spatial springs overshoot past 0.dp on retraction; clamp before passing to padding.
+    // Read only at measure time, through [bottomPadding]: the spring moves on every frame the bar does.
+    val bottomBarClearance = { animatedBottomBarClearance.value.coerceAtLeast(0.dp) }
 
-    Scaffold(
+    // The top bar reads state published after each composition instead of capturing it. On iOS (Compose
+    // 1.13.0-alpha01) an invalidation raised mid-recomposition — a changed slot lambda, or a state written
+    // while composing — can be dropped for a Scaffold slot, leaving it on its first frame: the board strip
+    // with only 综合. Drop once that is fixed upstream.
+    val slotState = remember { mutableStateOf(state) }
+    SideEffect { slotState.value = state }
+    val currentState by slotState
+    TabScaffold(
         modifier = modifier,
         snackbarHost = {
+            ReportOverlayBottomClearance(targetBottomBarClearance + Spacing.lg + controlsHeight)
             CompositionLocalProvider(LocalLiquidGlassBackdrop provides feedBackdrop) {
                 PlazaSnackbarHost(
                     snackbarHostState,
                     // Scaffold already lifts this above its FAB. With a page rail, that FAB lives in
                     // the content instead, so only this path needs the floating navigation clearance.
-                    modifier = Modifier.padding(bottom = if (showPageBar) LocalFloatingBottomBarHeight.current else 0.dp),
+                    modifier = Modifier.bottomPadding { if (showPageBar) bottomBarClearance() else 0.dp },
                 )
             }
         },
-        topBar = {
+        topBar = { wide ->
             Column {
                 HomeHeader(
-                    sort = state.sort,
+                    sort = currentState.sort,
                     onSortChange = onSortChange,
                     onSearch = onSearch,
-                    account = state.account,
+                    account = currentState.account,
                     onAccountClick = onAccountClick,
                     scrollBehavior = topBarScrollBehavior,
+                    wide = wide,
                 )
                 BoardStrip(
-                    boards = state.boards,
-                    parkedBoards = state.parkedBoards,
-                    selectedSlug = state.categorySlug,
+                    boards = currentState.boards,
+                    parkedBoards = currentState.parkedBoards,
+                    selectedSlug = currentState.categorySlug,
                     // The pill follows the finger: the page the pager is heading for, which moves on
                     // once a drag has gone a short way towards it (the pager's positional threshold,
                     // not halfway) and is the destination at once for a tap. The selection itself
@@ -605,10 +795,10 @@ fun PostListScreen(
                     // lit the new pill a beat after the page had arrived. 综合 is a page whose slug
                     // is null, so only a page that does not exist falls back to the selection.
                     highlightedSlug =
-                    if (pagerState.targetPage in boards.indices) {
-                        boards[pagerState.targetPage].slug
+                    if (pagerState.targetPage in currentState.boards.indices) {
+                        currentState.boards[pagerState.targetPage].slug
                     } else {
-                        state.categorySlug
+                        currentState.categorySlug
                     },
                     onBoardClick = onBoardClick,
                     onArrangementChange = onArrangementChange,
@@ -620,29 +810,57 @@ fun PostListScreen(
             // it — two floating things in the same corner is what Material's slot exists to prevent,
             // and it is the arrangement the thread already ships with its 回复 button.
             if (!showPageBar) {
+                val layers = LocalPlazaLayers.current
+                val motionScheme = MaterialTheme.motionScheme
+                val gap = if (layers.frostedGlass) Spacing.sm else Spacing.xs
+                val drawsLiveGlass = feedBackdrop != null
+                val slideOffset = with(LocalDensity.current) { gap.roundToPx() }
                 CompositionLocalProvider(LocalLiquidGlassBackdrop provides feedBackdrop) {
-                    // Follow the same sticky direction state as the navigation bar. Stopping cannot
-                    // briefly flip this value, so the built-in extended-FAB animation gets one stable
-                    // target.
-                    PlazaExtendedFab(
-                        text = stringResource(Res.string.action_create_post),
-                        icon = Icons.Default.Edit,
-                        nativeSymbol = "square.and.pencil",
-                        onClick = onCreatePost,
-                        expanded = !navigationBarHidden,
-                        modifier = Modifier.padding(
-                            bottom = if (!navigationBarHidden) LocalFloatingBottomBarHeight.current else 0.dp,
-                        ),
-                    )
+                    // Wrap spacing outside PlazaExtendedFab (whose modifier reaches both the glass
+                    // button and inner ExtendedFloatingActionButton), following the animated bar clearance.
+                    Column(
+                        modifier = Modifier.bottomPadding(bottomBarClearance).then(measureControls),
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(gap),
+                    ) {
+                        // Fade and size transitions crop the live glass shadow to the button's bounds.
+                        AnimatedVisibility(
+                            visible = navigationBarHidden && scrolledFromTop && posts.itemCount > 0,
+                            enter = if (drawsLiveGlass) {
+                                slideInVertically(motionScheme.fastSpatialSpec()) { slideOffset }
+                            } else {
+                                expandVertically(motionScheme.fastSpatialSpec(), Alignment.Bottom) +
+                                    fadeIn(motionScheme.defaultEffectsSpec())
+                            },
+                            exit = if (drawsLiveGlass) {
+                                ExitTransition.None
+                            } else {
+                                shrinkVertically(motionScheme.fastSpatialSpec(), Alignment.Bottom) +
+                                    fadeOut(motionScheme.fastEffectsSpec())
+                            },
+                        ) {
+                            CollapsedRailActionButton(action = collapsedRefreshAction)
+                        }
+                        // Follow the same sticky direction state as the navigation bar. Stopping cannot
+                        // briefly flip this value, so the built-in extended-FAB animation gets one stable
+                        // target.
+                        PlazaExtendedFab(
+                            text = stringResource(Res.string.action_create_post),
+                            icon = Icons.Default.Edit,
+                            nativeSymbol = "square.and.pencil",
+                            onClick = onCreatePost,
+                            expanded = !navigationBarHidden,
+                        )
+                    }
                 }
             }
         },
-    ) { padding ->
+    ) { padding, wide ->
         // The list runs on under the bottom bar and takes the bar's height as content padding — see
         // [withoutBottom].
-        val bottomInset = padding.bottomWithFloatingBar()
-        val activeBarInset =
-            if (!navigationBarHidden || showPageSheet) bottomInset else padding.calculateBottomPadding()
+        // Scaffold publishes all edges together, even when only the collapsing header changes.
+        val safeBottomInset by remember(padding) { derivedStateOf { padding.calculateBottomPadding() } }
+        val bottomInset = safeBottomInset + floatingBottomBarHeight
         Box(
             Modifier
                 .padding(padding.withoutBottom())
@@ -658,16 +876,20 @@ fun PostListScreen(
                     .liquidGlassBackdropSource(feedBackdrop),
             ) { index ->
                 val board = boards.getOrNull(index) ?: return@HorizontalPager
+                val boardPosts = postsFor(board.slug)
                 BoardFeed(
                     board = board,
-                    posts = postsFor(board.slug),
+                    sort = state.sort,
+                    posts = boardPosts,
                     listState = feedStates.listState(board.slug, state.sort),
+                    refreshCoordinator = refreshCoordinator(board.slug, state.sort, boardPosts.itemSnapshotList),
                     onPostClick = onPostClick,
                     // Pager prefetch can compose the same post in neighbouring boards. Only the
                     // settled page may pair with the thread; hidden rows must not claim its keys.
-                    sharedWithThread = index == pagerState.settledPage && !pagerState.isScrollInProgress,
+                    sharedWithThread = LocalThreadTransition.current != null && index == pagerState.settledPage && !pagerState.isScrollInProgress,
                     onSignInClick = onSignInClick,
                     onRecoverInBrowser = onRecoverInBrowser,
+                    onOpenBrowser = onOpenBrowser,
                     onBrowseElsewhere = { onBoardClick(null) },
                     navigationBarScrollConnection = navigationBarScrollConnection,
                     topBarScrollBehavior = topBarScrollBehavior,
@@ -695,10 +917,14 @@ fun PostListScreen(
                         },
                         onNext = { goToPage((visiblePage + 1).coerceAtMost(state.totalPages)) },
                         onPageClick = { showPageSheet = true },
+                        collapsedAction = collapsedRefreshAction,
                         onCreatePost = onCreatePost,
+                        preferHorizontal = wide || LocalIosPad.current,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(bottom = activeBarInset),
+                            .bottomPadding { safeBottomInset + bottomBarClearance() }
+                            .padding(Spacing.lg)
+                            .then(measureControls),
                     )
                 }
             }
@@ -745,55 +971,73 @@ fun PostListScreen(
 @Composable
 private fun BoardFeed(
     board: Board,
+    sort: FeedSort,
     posts: LazyPagingItems<FeedPost>,
     listState: LazyListState,
+    refreshCoordinator: PagingRefreshTopCoordinator<FeedPost>,
     onPostClick: (FeedPost) -> Unit,
     sharedWithThread: Boolean,
     onSignInClick: () -> Unit,
     onRecoverInBrowser: (String) -> Unit,
+    onOpenBrowser: (String) -> Unit,
     onBrowseElsewhere: () -> Unit,
     navigationBarScrollConnection: NavigationBarScrollConnection,
     topBarScrollBehavior: TopAppBarScrollBehavior,
     /** The bottom bar's height, which the list scrolls under rather than stopping at. */
     bottomInset: Dp,
 ) {
-    val refreshState = posts.loadState.refresh
-    val appendState = posts.loadState.append
-    val showSkeleton = posts.itemCount == 0 && refreshState is LoadState.Loading
+    // Save the source row across navigation so the return can match it without registering every row.
+    var transitionPostId by rememberSaveable(board.slug, sort) { mutableStateOf<Long?>(null) }
+    val refreshPosts =
+        rememberPagingRefreshScrollToTop(
+            posts = posts,
+            listState = listState,
+            itemKey = { it.summary.postId },
+            coordinator = refreshCoordinator,
+        )
+    val loadStates = posts.loadState
+    val refreshError = loadStates.refreshError
+    val appendState = loadStates.append
+    val noPosts = posts.itemCount == 0
     // 综合 is the front page rather than a board, so it is the one place "read something else"
     // cannot point at.
     val elsewhere = onBrowseElsewhere.takeIf { board.slug != null }
 
     // Replace the loading placeholder as soon as rows arrive, without composing two overlapping feeds.
     when {
-        showSkeleton -> FeedSkeleton()
-
         // An error only takes over the screen when there is nothing cached to show. With
         // rows on screen the failure is not worth losing the content over.
-        posts.itemCount == 0 && refreshState is LoadState.Error -> {
-            val error = refreshState.error.toSiteError()
+        noPosts && refreshError != null -> {
+            val error = refreshError.toSiteError()
+            val boardUrl = NodeSeekSite.BASE_URL + NodeSeekSite.listPath(board.slug, 1, sort)
             SiteErrorState(
                 error = error,
-                onRetry = posts::refresh,
+                onRetry = refreshPosts,
                 // Both recoveries open a browser, but not the same page: a challenge is
                 // cleared on the list URL, a locked board on the sign-in page.
                 //
-                // 去验证 is named rather than left to fall back on [onOpenBrowser]. They
-                // happen to be the same closure here, and the fallback is what let other
-                // screens hand a challenge to a plain reading web view without anything
-                // saying so.
-                onOpenBrowser = { onRecoverInBrowser(error.webViewUrl(NodeSeekSite.BASE_URL)) },
+                // 去验证 is named rather than left to fall back on [onOpenBrowser]: a challenge
+                // is solved in the verifying web view, while a security check is only *read* in
+                // the browsing one — the two closures have not been the same thing since.
+                onOpenBrowser = {
+                    onOpenBrowser(error.webViewUrl(boardUrl))
+                },
                 onVerify = onRecoverInBrowser,
                 onSignIn = onSignInClick,
+                readablePageUrl = boardUrl,
                 boardTitle = board.title.takeIf { board.slug != null },
                 onBrowseElsewhere = elsewhere,
             )
         }
 
-        posts.itemCount == 0 && refreshState is LoadState.NotLoading ->
+        // Paging can report an idle remote refresh while Room is still loading the board.
+        noPosts && loadStates.isRefreshIdle ->
             EmptyFeedState(onBrowseElsewhere = elsewhere)
 
+        noPosts -> FeedSkeleton()
+
         else -> {
+            val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
             // The rows carry their author's face, and one HTML page hands over fifty
             // addresses at once — but not fifty pictures. Without this the reader
             // scrolls onto a row and then waits for it; see [PrefetchAvatars].
@@ -803,12 +1047,16 @@ private fun BoardFeed(
             PrefetchAvatars(
                 listState = listState,
                 itemCount = posts.itemCount,
-                size = CardAvatarSize,
+                size = if (compact) CompactCardAvatarSize else CardAvatarSize,
                 urlAt = { index -> posts.peek(index)?.summary?.avatarUrl },
             )
-            PullToRefreshBox(
-                isRefreshing = refreshState is LoadState.Loading,
-                onRefresh = posts::refresh,
+            val pressHaptics = rememberPlatformHaptics()
+            AdaptivePullToRefreshBox(
+                isRefreshing = loadStates.refresh is LoadState.Loading,
+                onRefresh = {
+                    pressHaptics.refreshTriggered()
+                    refreshPosts()
+                },
             ) {
                 LazyColumn(
                     // No bounce: a list under pull-to-refresh has the indicator for that. On
@@ -817,16 +1065,16 @@ private fun BoardFeed(
                     // who kept pulling got no refresh until the list had come to rest and they
                     // pulled again.
                     overscrollEffect = null,
+                    flingBehavior = rememberReadingFlingBehavior(),
                     state = listState,
                     modifier = Modifier
-                        .fillMaxHeight()
+                        .fillMaxSize()
                         // The direction detector goes outside the app bar's connection so
                         // it reads the raw gesture. Nested first, the app bar would eat
                         // the first 64dp of every downward scroll into its own collapse
                         // and the navigation bar would only start hiding afterwards.
                         .nestedScroll(navigationBarScrollConnection)
-                        .nestedScroll(topBarScrollBehavior.nestedScrollConnection)
-                        .readableWidth(),
+                        .nestedScroll(topBarScrollBehavior.nestedScrollConnection),
                     // Room under the last card for the FAB, so the foot of the feed can be read
                     // without the button sitting on it.
                     contentPadding = PaddingValues(
@@ -840,6 +1088,10 @@ private fun BoardFeed(
                     items(
                         count = posts.itemCount,
                         key = posts.itemKey { it.summary.postId },
+                        // A pinned row is one line and an ordinary one a card: kept apart so the
+                        // list reuses each for its own kind and times their prefetch separately.
+                        // Placeholders get Paging's own type.
+                        contentType = posts.itemContentType { if (it.summary.isPinned) "pinned" else "post" },
                     ) { index ->
                         // Null is a counted row outside the loaded window, not a missing
                         // one. Skipping it would collapse the space it is holding and
@@ -850,13 +1102,16 @@ private fun BoardFeed(
                             else ->
                                 PostRow(
                                     post = post,
-                                    onClick = { onPostClick(post) },
-                                    sharedWithThread = sharedWithThread,
+                                    onClick = {
+                                        if (sharedWithThread) transitionPostId = post.summary.postId
+                                        onPostClick(post)
+                                    },
+                                    sharedWithThread = sharedWithThread && post.summary.postId == transitionPostId,
                                 )
                         }
                     }
                     if (appendState is LoadState.Loading) {
-                        item(key = "append-spinner") { AppendSpinner() }
+                        item(key = "append-spinner", contentType = "append-spinner") { AppendSpinner() }
                     }
                 }
             }
@@ -865,7 +1120,7 @@ private fun BoardFeed(
 }
 
 /**
- * 首页翻页栏: the page keys stacked over 发帖, in the corner the thumb is already in.
+ * 首页翻页栏: the page keys and 发帖 share the end of the feed in both layouts.
  *
  * The rail itself is [PageJumpRail], shared with the comment thread and 管理记录 so the wording and
  * the shortcuts cannot drift between the three screens that have it. 发帖 leaves the `Scaffold`'s
@@ -882,15 +1137,62 @@ private fun FeedPageBar(
     onScrollToTop: () -> Unit,
     onNext: () -> Unit,
     onPageClick: () -> Unit,
+    collapsedAction: CollapsedRailAction,
     onCreatePost: () -> Unit,
+    preferHorizontal: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier.padding(Spacing.lg),
-        horizontalAlignment = Alignment.End,
-        // Separate the glass capsule from the FAB. Standard keys already carry 4dp touch slack.
-        verticalArrangement = Arrangement.spacedBy(if (LocalPlazaLayers.current.frostedGlass) Spacing.sm else Spacing.xs),
-    ) {
+    val layers = LocalPlazaLayers.current
+    val gap = if (layers.frostedGlass) Spacing.sm else Spacing.xs
+    // SubcomposeLayout instead of BoxWithConstraints so squeezing the list pane does not recompose
+    // the floating native glass controls on every intermediate width when orientation is unchanged.
+    SubcomposeLayout(modifier) { constraints ->
+        // Base the fit on all three keys, so collapsing the shortcuts while scrolling keeps the
+        // controls in the same place. A short viewport can otherwise compress the FAB.
+        val short = constraints.maxHeight.toDp() < Sizes.minTouchTarget * 3 + PlazaFabHeight + gap + Spacing.sm
+        val horizontal = (preferHorizontal || short) && constraints.maxWidth.toDp() >= 280.dp
+        val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+        val placeables =
+            subcompose(Unit) {
+                FeedPageBarControls(
+                    horizontal = horizontal,
+                    gap = gap,
+                    expanded = expanded,
+                    page = page,
+                    totalPages = totalPages,
+                    canScrollToTop = canScrollToTop,
+                    onScrollToTop = onScrollToTop,
+                    onNext = onNext,
+                    onPageClick = onPageClick,
+                    collapsedAction = collapsedAction,
+                    onCreatePost = onCreatePost,
+                )
+            }.map { it.measure(childConstraints) }
+        val contentWidth = placeables.maxOfOrNull { it.width } ?: 0
+        val contentHeight = placeables.maxOfOrNull { it.height } ?: 0
+        val layoutWidth = contentWidth.coerceIn(constraints.minWidth, constraints.maxWidth)
+        val layoutHeight = contentHeight.coerceIn(constraints.minHeight, constraints.maxHeight)
+        layout(layoutWidth, layoutHeight) {
+            placeables.forEach { it.placeRelative(layoutWidth - it.width, layoutHeight - it.height) }
+        }
+    }
+}
+
+@Composable
+private fun FeedPageBarControls(
+    horizontal: Boolean,
+    gap: Dp,
+    expanded: Boolean,
+    page: Int,
+    totalPages: Int,
+    canScrollToTop: Boolean,
+    onScrollToTop: () -> Unit,
+    onNext: () -> Unit,
+    onPageClick: () -> Unit,
+    collapsedAction: CollapsedRailAction,
+    onCreatePost: () -> Unit,
+) {
+    val controls: @Composable () -> Unit = {
         PageJumpRail(
             expanded = expanded,
             page = page,
@@ -902,6 +1204,8 @@ private fun FeedPageBar(
             previousLabel = Res.string.action_scroll_to_top,
             previousIcon = PlazaIcons.VerticalAlignTop,
             previousNativeSymbol = "arrow.up.to.line",
+            vertical = !horizontal,
+            collapsedAction = collapsedAction,
         )
         PlazaExtendedFab(
             text = stringResource(Res.string.action_create_post),
@@ -910,6 +1214,15 @@ private fun FeedPageBar(
             onClick = onCreatePost,
             expanded = expanded,
         )
+    }
+    if (horizontal) {
+        Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+            controls()
+        }
+    } else {
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(gap)) {
+            controls()
+        }
     }
 }
 
@@ -932,8 +1245,11 @@ private const val FIRST_PAGE = 1
  */
 private const val APPEND_WAIT_MILLIS = 15_000L
 
+/** Grace window for an explicit refresh tap to transition Paging into `LoadState.Loading`. */
+private const val MANUAL_REFRESH_LOADING_GRACE_MILLIS = 3_000L
+
 /**
- * The home header: 站点 and the account on the first line, 搜索 and 排序 on the second.
+ * The home header uses two rows on a narrow window and one on a wide window.
  *
  * Both lines fold away together as the feed advances and come back on any scroll toward the top —
  * `enterAlways`, the same as the navigation bar — while the board strip under them stays pinned,
@@ -958,32 +1274,75 @@ private fun HomeHeader(
     account: HomeAccount?,
     onAccountClick: () -> Unit,
     scrollBehavior: TopAppBarScrollBehavior,
+    wide: Boolean,
 ) {
+    val oneRow = wide && LocalDensity.current.fontScale <= 1.3f
     CollapsingHeader(
         scrollBehavior = scrollBehavior,
         modifier = Modifier.windowInsetsPadding(TopAppBarDefaults.windowInsets),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
+        // One shared Layout for both arrangements so crossing the wide breakpoint during an iPad
+        // split-pane squeeze repositions SiteSwitcher and SortButton without tearing down and
+        // recreating their native UIKit glass views mid-animation.
+        Layout(
+            modifier = Modifier.fillMaxWidth(),
+            content = {
+                SiteSwitcher(account = account)
+                SearchPill(onClick = onSearch)
+                SortButton(sort = sort, onSortChange = onSortChange)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ThemeToggleButton()
+                    AccountButton(account = account, onClick = onAccountClick)
+                }
+            },
+        ) { measurables, constraints ->
+            val maxWidth = constraints.maxWidth
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val gapPx = HeaderControlGap.roundToPx()
+            if (oneRow) {
+                val trailingPx = LayerPageGutter.roundToPx()
+                val site = measurables[0].measure(loose)
+                val sort = measurables[2].measure(loose)
+                val account = measurables[3].measure(loose)
+                val searchWidth =
+                    (maxWidth - trailingPx - site.width - sort.width - account.width - gapPx * 3)
+                        .coerceAtLeast(0)
+                val search = measurables[1].measure(Constraints(minWidth = searchWidth, maxWidth = searchWidth))
+                val height = maxOf(site.height, search.height, sort.height, account.height)
+                layout(maxWidth, height) {
+                    var x = 0
+                    site.placeRelative(x, (height - site.height) / 2)
+                    x += site.width + gapPx
+                    search.placeRelative(x, (height - search.height) / 2)
+                    x += search.width + gapPx
+                    sort.placeRelative(x, (height - sort.height) / 2)
+                    x += sort.width + gapPx
+                    account.placeRelative(x, (height - account.height) / 2)
+                }
+            } else {
                 // The site button's own 8dp inset puts the wordmark on the 16dp margin; the account's
                 // 48dp target is drawn 6dp off the edge, which lands its 28dp face on the same 16dp.
-                .padding(start = Spacing.sm, end = AccountEndInset),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SiteSwitcher(account = account, modifier = Modifier.weight(1f))
-            ThemeToggleButton()
-            AccountButton(account = account, onClick = onAccountClick)
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Spacing.md),
-            horizontalArrangement = Arrangement.spacedBy(HeaderControlGap),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SearchPill(onClick = onSearch, modifier = Modifier.weight(1f))
-            SortButton(sort = sort, onSortChange = onSortChange)
+                val startSmPx = Spacing.sm.roundToPx()
+                val endAccountPx = AccountEndInset.roundToPx()
+                val horizontalMdPx = Spacing.md.roundToPx()
+                val account = measurables[3].measure(loose)
+                val siteMax = (maxWidth - startSmPx - endAccountPx - account.width).coerceAtLeast(0)
+                val site = measurables[0].measure(Constraints(minWidth = 0, maxWidth = siteMax))
+                val row1Height = maxOf(site.height, account.height)
+
+                val sort = measurables[2].measure(loose)
+                val searchWidth =
+                    (maxWidth - horizontalMdPx * 2 - sort.width - gapPx)
+                        .coerceAtLeast(0)
+                val search = measurables[1].measure(Constraints(minWidth = searchWidth, maxWidth = searchWidth))
+                val row2Height = maxOf(search.height, sort.height)
+                layout(maxWidth, row1Height + row2Height) {
+                    site.placeRelative(startSmPx, (row1Height - site.height) / 2)
+                    account.placeRelative(maxWidth - endAccountPx - account.width, (row1Height - account.height) / 2)
+                    search.placeRelative(horizontalMdPx, row1Height + (row2Height - search.height) / 2)
+                    sort.placeRelative(horizontalMdPx + search.width + gapPx, row1Height + (row2Height - sort.height) / 2)
+                }
+            }
         }
     }
 }
@@ -1009,14 +1368,14 @@ private fun AccountButton(
             Box(
                 modifier = Modifier
                     .size(AccountAvatarSize)
-                    .cardShadow(AccountAvatarShape, LocalPlazaLayers.current.shadows)
+                    .controlShadow(AccountAvatarShape, LocalPlazaLayers.current.shadows)
                     .clip(AccountAvatarShape)
                     .background(LocalPlazaLayers.current.raised)
-                    // The search pill's outline, for the same reason: on 墨水屏 it is the only edge.
-                    .cardBorder(LocalPlazaLayers.current, AccountAvatarShape),
+                    // The search pill's outline: 1dp on 墨水屏, 0.5dp hairline on pure-white light.
+                    .cardOutline(LocalPlazaLayers.current, AccountAvatarShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(HeaderIconSize))
+                PlazaIcon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(HeaderIconSize))
             }
         }
     }
@@ -1047,37 +1406,56 @@ private fun SearchPill(
 ) {
     val layers = LocalPlazaLayers.current
     val shape = MaterialTheme.shapes.medium
-    Surface(
-        onClick = onClick,
-        shape = shape,
-        color = layers.raised,
-        border = layers.cardBorderStroke,
+    Box(
         modifier = modifier
             .height(HeaderControlHeight)
-            .cardShadow(shape, layers.shadows),
+            .controlShadow(shape, layers.shadows),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = Spacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        // Keep the shadow on the 40dp visual box: clickable Surface wraps its modifier in
+        // minimumInteractiveComponentSize (48dp), which would cast the shadow 4dp past the pill.
+        Surface(
+            onClick = onClick,
+            shape = shape,
+            color = layers.raised,
+            border = layers.cardOutlineStroke,
+            modifier = Modifier.fillMaxSize(),
         ) {
-            Icon(
-                Icons.Default.Search,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(HeaderIconSize),
-            )
-            Text(
-                text = stringResource(Res.string.home_search_hint),
-                // The hint is chrome, sized with the pill rather than with the reading size.
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Normal),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = Spacing.md),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
+                PlazaIcon(
+                    Icons.Default.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(HeaderIconSize),
+                )
+                Text(
+                    text = stringResource(Res.string.home_search_hint),
+                    // The hint is chrome, sized with the pill rather than with the reading size.
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Normal),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
+
+internal fun sortMenuActions(
+    current: FeedSort,
+    labelFor: (FeedSort) -> String,
+    onSortChange: (FeedSort) -> Unit,
+): List<GlassMenuAction> =
+    FeedSortOrder.map { order ->
+        GlassMenuAction(
+            label = labelFor(order),
+            onClick = { onSortChange(order) },
+            selected = order == current,
+        )
+    }
 
 /** 排序, as a square-cornered button beside the search pill with its menu anchored under it. */
 @Composable
@@ -1088,37 +1466,68 @@ private fun SortButton(
     var menuOpen by remember { mutableStateOf(false) }
     val layers = LocalPlazaLayers.current
     val shape = MaterialTheme.shapes.medium
-    Box {
-        FilledIconButton(
-            onClick = { menuOpen = true },
-            shape = shape,
+    val sortLabel = stringResource(Res.string.action_sort)
+    val sortLabels = FeedSortOrder.associateWith { stringResource(it.labelRes()) }
+    val sortMenu = sortMenuActions(sort, sortLabels::getValue, onSortChange)
+    AdaptiveGlassButton(
+        action = GlassAction(
+            label = sortLabel,
+            onClick = {},
+            symbol = "arrow.up.arrow.down",
+            menu = sortMenu,
+        ),
+        modifier = Modifier.size(HeaderControlHeight),
+    ) {
+        Box(
             modifier = Modifier
                 .size(HeaderControlHeight)
-                .cardShadow(shape, layers.shadows)
-                // As the search pill beside it: on 墨水屏 the raised tone is the page's paper.
-                .cardBorder(layers, shape),
-            colors =
-            IconButtonDefaults.filledIconButtonColors(
-                containerColor = layers.raised,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-            ),
+                .controlShadow(shape, layers.shadows),
         ) {
-            Icon(
-                imageVector = PlazaIcons.SwapVert,
-                contentDescription = stringResource(Res.string.action_sort),
-                modifier = Modifier.size(HeaderIconSize),
-            )
-        }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-            FeedSortOrder.forEach { order ->
-                SortMenuItem(order, sort) {
-                    onSortChange(it)
-                    menuOpen = false
-                }
+            // OutlinedIconButton draws its border on the 40dp Surface rather than the 48dp touch
+            // target, matching SearchPill beside it.
+            OutlinedIconButton(
+                onClick = { menuOpen = true },
+                shape = shape,
+                border = layers.cardOutlineStroke,
+                modifier = Modifier.fillMaxSize(),
+                colors =
+                IconButtonDefaults.outlinedIconButtonColors(
+                    containerColor = layers.raised,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+            ) {
+                PlazaIcon(
+                    imageVector = PlazaIcons.SwapVert,
+                    contentDescription = sortLabel,
+                    modifier = Modifier.size(HeaderIconSize),
+                )
             }
+            GlassDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, actions = sortMenu)
         }
     }
 }
+
+internal fun siteMenuActions(
+    active: Site,
+    signedInLabel: String?,
+    nextLaunchLabel: String,
+    restartsApp: Boolean,
+    onSelect: (Site) -> Unit,
+): List<GlassMenuAction> =
+    Site.entries.map { site ->
+        val isCurrent = site == active
+        val subtitle = buildList {
+            add(site.domain)
+            if (isCurrent && signedInLabel != null) add(signedInLabel)
+            if (!isCurrent && !restartsApp) add(nextLaunchLabel)
+        }.joinToString(" · ")
+        GlassMenuAction(
+            label = site.displayName,
+            onClick = { onSelect(site) },
+            subtitle = subtitle,
+            selected = isCurrent,
+        )
+    }
 
 /**
  * 站点: which forum the feed below came from, and the way to the other one.
@@ -1142,94 +1551,115 @@ private fun SiteSwitcher(
     var menuOpen by remember { mutableStateOf(false) }
     val active = ActiveSite.current
     val switchSite = rememberSiteSwitch()
+    val switchLabel = stringResource(Res.string.action_switch_site)
+    val signedInLabel = account?.let { stringResource(Res.string.site_switch_signed_in_as, it.name) }
+    val nextLaunchLabel = stringResource(Res.string.site_switch_next_launch)
 
     Box(modifier) {
-        TextButton(onClick = { menuOpen = true }, contentPadding = PaddingValues(horizontal = Spacing.sm)) {
-            Text(
-                text = active.displayName,
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
+        AdaptiveGlassButton(
+            action = GlassAction(
+                label = "${active.displayName}, $switchLabel",
+                onClick = {},
+                symbol = "chevron.down",
+                title = active.displayName,
+                menuTitle = stringResource(Res.string.site_switch_separate_sessions),
+                menu = siteMenuActions(
+                    active = active,
+                    signedInLabel = signedInLabel,
+                    nextLaunchLabel = nextLaunchLabel,
+                    restartsApp = siteSwitchRestartsApp,
+                    onSelect = switchSite,
                 ),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-            )
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
-                // The button already reads out the site's name; the arrow only says it opens.
-                contentDescription = stringResource(Res.string.action_switch_site),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 2.dp).size(HeaderIconSize),
-            )
-        }
-        DropdownMenu(
-            expanded = menuOpen,
-            onDismissRequest = { menuOpen = false },
-            shape = MaterialTheme.shapes.largeIncreased,
-            containerColor = LocalPlazaLayers.current.card,
-            modifier = Modifier.widthIn(min = 280.dp),
+            ),
+            modifier = Modifier.heightIn(min = 44.dp),
         ) {
-            Site.entries.forEachIndexed { index, site ->
-                val isCurrent = site == active
-                SelectableMenuItem(
-                    selected = isCurrent,
-                    index = index,
-                    count = Site.entries.size,
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    site.displayName,
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                )
-                                Text(
-                                    site.domain,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            // Who is signed in, for the site that can say: the other one's cookies are
-                            // not read until it is switched to, so its line stays silent rather than
-                            // guessing.
-                            if (isCurrent && account != null) {
-                                Text(
-                                    text = stringResource(Res.string.site_switch_signed_in_as, account.name),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            // 下次启动生效 under the name it applies to rather than as a note
-                            // elsewhere on the screen: the sentence is only true of this entry, and
-                            // only on a platform that cannot restart itself.
-                            if (!isCurrent && !siteSwitchRestartsApp) {
-                                Text(
-                                    text = stringResource(Res.string.site_switch_next_launch),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    },
-                    onClick = {
-                        menuOpen = false
-                        switchSite(site)
-                    },
-                    leadingIcon = { SiteMonogram(site, index) },
-                    modifier = Modifier.heightIn(min = 64.dp),
+            TextButton(onClick = { menuOpen = true }, contentPadding = PaddingValues(horizontal = Spacing.sm)) {
+                Text(
+                    text = active.displayName,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                )
+                PlazaIcon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    // The button already reads out the site's name; the arrow only says it opens.
+                    contentDescription = switchLabel,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 2.dp).size(HeaderIconSize),
                 )
             }
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant,
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = Spacing.xs),
-            )
-            Text(
-                text = stringResource(Res.string.site_switch_separate_sessions),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .widthIn(max = 280.dp)
-                    .padding(start = 18.dp, end = 18.dp, top = Spacing.xs, bottom = Spacing.sm),
-            )
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+                shape = MaterialTheme.shapes.largeIncreased,
+                containerColor = LocalPlazaLayers.current.card,
+                modifier = Modifier.widthIn(min = 280.dp),
+            ) {
+                Site.entries.forEachIndexed { index, site ->
+                    val isCurrent = site == active
+                    SelectableMenuItem(
+                        selected = isCurrent,
+                        index = index,
+                        count = Site.entries.size,
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        site.displayName,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    )
+                                    Text(
+                                        site.domain,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                // Who is signed in, for the site that can say: the other one's cookies are
+                                // not read until it is switched to, so its line stays silent rather than
+                                // guessing.
+                                if (isCurrent && signedInLabel != null) {
+                                    Text(
+                                        text = signedInLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                // 下次启动生效 under the name it applies to rather than as a note
+                                // elsewhere on the screen: the sentence is only true of this entry, and
+                                // only on a platform that cannot restart itself.
+                                if (!isCurrent && !siteSwitchRestartsApp) {
+                                    Text(
+                                        text = nextLaunchLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        },
+                        onClick = {
+                            menuOpen = false
+                            switchSite(site)
+                        },
+                        leadingIcon = { SiteMonogram(site, index) },
+                        modifier = Modifier.heightIn(min = 64.dp),
+                    )
+                }
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = Spacing.xs),
+                )
+                Text(
+                    text = stringResource(Res.string.site_switch_separate_sessions),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .widthIn(max = 280.dp)
+                        .padding(start = 18.dp, end = 18.dp, top = Spacing.xs, bottom = Spacing.sm),
+                )
+            }
         }
     }
 }
@@ -1311,8 +1741,19 @@ internal fun PostRow(
     sharedWithThread: Boolean = false,
 ) {
     val summary = post.summary
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
     if (summary.isPinned) {
-        PinnedRow(summary.title, onClick, modifier)
+        PinnedRow(summary.title, onClick, modifier, compact = compact)
+        return
+    }
+    if (compact) {
+        CompactPostRow(
+            post = post,
+            onClick = onClick,
+            modifier = modifier,
+            showAwardBadge = showAwardBadge,
+            sharedWithThread = sharedWithThread,
+        )
         return
     }
     LayerCard(
@@ -1393,10 +1834,7 @@ private fun LastReply(
     summary: PostSummary,
     modifier: Modifier = Modifier,
 ) {
-    // Drawn without its "ago", which beside a clock glyph says nothing; spoken with it, since
-    // TalkBack has no glyph to read "5min" against.
-    val time = summary.lastActiveText ?: return
-    val shown = TimeFormat.withoutAgo(time)
+    val time = siteTimeLabel(summary.lastActiveText ?: return)
     val name = summary.lastCommenterName
     val spoken = if (name != null) stringResource(Res.string.post_last_reply_by, name, time) else time
     // Each half wears its own glyph, the way the counts beside them do; the name gives way first
@@ -1414,7 +1852,7 @@ private fun LastReply(
                 modifier = Modifier.weight(1f, fill = false),
             )
         }
-        MetaStat(icon = PlazaIcons.Schedule, value = shown, contentDescription = time)
+        MetaStat(icon = PlazaIcons.Schedule, value = time, contentDescription = time)
     }
 }
 
@@ -1423,6 +1861,141 @@ private val PostCardPadding = PaddingValues(start = 14.dp, end = 14.dp, top = Sp
 
 /** Between the card's three lines. */
 private val PostCardLineGap = 6.dp
+
+/**
+ * 紧凑密度's card: the standard card itself — its shape, fill, 已读 tint, selection and gap — cut
+ * down to two lines so that every row on the page stands at the same height.
+ *
+ * Both lines are fixed rather than measured. The title keeps to one line, and the meta line is held
+ * at the height of the tallest thing it can carry (a 备注 pill), so neither a long title nor a note
+ * makes one card taller than its neighbours: a column of a dozen cards at two different heights
+ * read as noise, where the standard feed's three-line cards are far enough apart for it not to.
+ * The view count and the last commenter are left to standard density.
+ */
+@Composable
+private fun CompactPostRow(
+    post: FeedPost,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showAwardBadge: Boolean = true,
+    sharedWithThread: Boolean = false,
+) {
+    val summary = post.summary
+    val titleStyle = compactPostTitleStyle()
+    val titleHang = leadingPunctuationHang(summary.title, titleStyle)
+    val (titleLine, metaLine) = compactPostCardLines()
+    LayerCard(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        containerColor = readMarkCardColor(post.isRead),
+        contentPadding = CompactPostCardPadding,
+        verticalArrangement = Arrangement.spacedBy(CompactPostCardLineGap),
+        selected = LocalSelectedPostId.current == summary.postId,
+    ) {
+        Box(Modifier.fillMaxWidth().height(titleLine), contentAlignment = Alignment.CenterStart) {
+            Text(
+                text = summary.title,
+                style = titleStyle,
+                color = readMarkTitleColor(post.isRead),
+                fontWeight = readMarkTitleWeight(post.isRead),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier =
+                Modifier
+                    .hangFirstLineStart(titleHang)
+                    .thenIf(sharedWithThread) { Modifier.sharedThreadTitle(summary.postId, THREAD_ORIGIN_FEED) },
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().height(metaLine),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            UserAvatar(
+                url = summary.avatarUrl,
+                name = summary.authorName,
+                size = CompactCardAvatarSize,
+                modifier = Modifier.thenIf(sharedWithThread) { Modifier.sharedThreadAvatar(summary.postId, THREAD_ORIGIN_FEED) },
+            )
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = summary.authorName,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier =
+                    Modifier
+                        .weight(1f, fill = false)
+                        .thenIf(sharedWithThread) { Modifier.sharedThreadAuthor(summary.postId, THREAD_ORIGIN_FEED) },
+                )
+                UserNoteTag(summary.authorUid, Modifier.weight(1f, fill = false))
+                CompactBoardDot(
+                    title = summary.categoryTitle,
+                    slug = summary.categorySlug,
+                    modifier = Modifier.thenIf(sharedWithThread) { Modifier.sharedThreadBoard(summary.postId, THREAD_ORIGIN_FEED) },
+                )
+            }
+            PostBadges(summary, showAward = showAwardBadge)
+            PostReplyStat(post)
+            summary.lastActiveText?.let { time ->
+                MetaText(text = siteTimeLabel(time), singleLine = true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun compactPostTitleStyle(): TextStyle = postCardTitleStyle(sizeSp = 15f, lineHeightSp = COMPACT_TITLE_LINE_HEIGHT_SP)
+
+@Composable
+private fun compactPostCardLines(): Pair<Dp, Dp> {
+    val titleLine = compactPostTitleStyle().lineHeight
+    val tagLine = tonalTagTextStyle().lineHeight
+    return with(LocalDensity.current) {
+        titleLine.toDp() to maxOf(tagLine.toDp() + TonalTagVerticalPadding * 2, CompactCardAvatarSize)
+    }
+}
+
+@Composable
+private fun CompactBoardDot(
+    title: String?,
+    slug: String?,
+    modifier: Modifier = Modifier,
+) {
+    if (title.isNullOrBlank()) return
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(boardFamilyColors(boardFamilyOf(slug, title)).accent),
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private val CompactPinnedShape = RoundedCornerShape(12.dp)
+
+private val CompactPostCardPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+
+private val CompactPostCardLineGap = 5.dp
+private val CompactCardAvatarSize = 16.dp
+private const val COMPACT_TITLE_LINE_HEIGHT_SP = 20f
 
 /**
  * A pinned notice: one line on a tonal strip, above the cards rather than among them.
@@ -1437,24 +2010,29 @@ private fun PinnedRow(
     title: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) = CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
     Surface(
         onClick = onClick,
-        shape = MaterialTheme.shapes.medium,
+        shape = if (compact) CompactPinnedShape else MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.fillMaxWidth().heightIn(min = 36.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = if (compact) 30.dp else 36.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm),
+            modifier =
+            Modifier.padding(
+                horizontal = Spacing.md,
+                vertical = if (compact) 5.dp else Spacing.sm,
+            ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
-            Icon(
+            PlazaIcon(
                 imageVector = PlazaIcons.PushPin,
                 contentDescription = stringResource(Res.string.post_badge_pinned),
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(if (compact) 15.dp else 16.dp),
             )
             Text(
                 text = title,
@@ -1463,7 +2041,7 @@ private fun PinnedRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Icon(
+            PlazaIcon(
                 Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
@@ -1496,8 +2074,19 @@ private inline fun Modifier.thenIf(
  */
 @Composable
 private fun FeedSkeleton(modifier: Modifier = Modifier) {
-    val widths = listOf(0.88f, 0.68f, 0.94f, 0.75f, 0.84f)
-    val metaWidths = listOf(0.52f, 0.44f, 0.57f, 0.40f, 0.49f)
+    val compact = LocalDisplayDensity.current == DisplayDensity.COMPACT
+    val widths =
+        if (compact) {
+            listOf(0.88f, 0.68f, 0.94f, 0.75f, 0.84f, 0.72f, 0.90f, 0.66f)
+        } else {
+            listOf(0.88f, 0.68f, 0.94f, 0.75f, 0.84f)
+        }
+    val metaWidths =
+        if (compact) {
+            listOf(0.52f, 0.44f, 0.57f, 0.40f, 0.49f, 0.46f, 0.54f, 0.42f)
+        } else {
+            listOf(0.52f, 0.44f, 0.57f, 0.40f, 0.49f)
+        }
 
     Column(
         modifier
@@ -1524,6 +2113,32 @@ internal fun FeedRowPlaceholder(
     titleFraction: Float = 0.82f,
     metaFraction: Float = 0.48f,
 ) {
+    if (LocalDisplayDensity.current == DisplayDensity.COMPACT) {
+        val (titleLine, metaLine) = compactPostCardLines()
+        LayerCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = CompactPostCardPadding,
+            verticalArrangement = Arrangement.spacedBy(CompactPostCardLineGap),
+        ) {
+            Box(Modifier.height(titleLine), contentAlignment = Alignment.CenterStart) {
+                SkeletonBar(fraction = titleFraction, height = 15.dp)
+            }
+            Row(
+                modifier = Modifier.height(metaLine),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(CompactCardAvatarSize)
+                        .clip(AvatarShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                )
+                SkeletonBar(fraction = metaFraction, height = 11.dp)
+            }
+        }
+        return
+    }
     LayerCard(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PostCardPadding,
@@ -1699,6 +2314,7 @@ private fun PostListScreenPreview() {
             onSortChange = {},
             onSignInClick = {},
             onRecoverInBrowser = {},
+            onOpenBrowser = {},
         )
     }
 }
@@ -1718,6 +2334,7 @@ private fun PostListScreenWidePreview() {
             onSortChange = {},
             onSignInClick = {},
             onRecoverInBrowser = {},
+            onOpenBrowser = {},
         )
     }
 }
@@ -1734,7 +2351,27 @@ private fun PostListScreenDarkPreview() {
             onSortChange = {},
             onSignInClick = {},
             onRecoverInBrowser = {},
+            onOpenBrowser = {},
         )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 360, heightDp = 800, name = "Post list · compact")
+@Composable
+private fun PostListScreenCompactPreview() {
+    PlazaTheme {
+        CompositionLocalProvider(LocalDisplayDensity provides DisplayDensity.COMPACT) {
+            PostListScreen(
+                state = previewState,
+                postsFor = { previewFeed().collectAsLazyPagingItems() },
+                onPostClick = {},
+                onBoardClick = {},
+                onSortChange = {},
+                onSignInClick = {},
+                onRecoverInBrowser = {},
+                onOpenBrowser = {},
+            )
+        }
     }
 }
 
@@ -1743,3 +2380,11 @@ private fun PostListScreenDarkPreview() {
 private fun PostListSkeletonPreview() {
     PlazaTheme { FeedSkeleton() }
 }
+
+/** Let Modifier.padding read the spring during measurement instead of recomposing the feed every frame. */
+private fun Modifier.bottomPadding(bottom: () -> Dp): Modifier =
+    padding(
+        object : PaddingValues by PaddingValues.Zero {
+            override fun calculateBottomPadding(): Dp = bottom()
+        },
+    )

@@ -5,20 +5,24 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.nodyssey.data.FeedPost
+import io.github.nodyssey.data.settings.DisplayDensity
 import io.github.nodyssey.model.PostSummary
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.post_badge_awarded
@@ -26,6 +30,7 @@ import io.github.nodyssey.ui.resources.post_new_reply_count
 import io.github.nodyssey.ui.resources.post_new_reply_delta
 import io.github.nodyssey.ui.resources.post_reply_count
 import io.github.plaza.designsys.component.MetaStat
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.textScaledSize
 import io.github.plaza.designsys.component.tonalTagTextStyle
@@ -33,6 +38,14 @@ import io.github.plaza.designsys.theme.LocalPlazaFontScale
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
 import org.jetbrains.compose.resources.stringResource
+
+/**
+ * Ambient 界面密度 shared by feed lists (首页, 推荐阅读) and thread floors (帖子详情).
+ *
+ * Defaults to [DisplayDensity.STANDARD] so standalone previews and tests keep the airy layout
+ * unless they explicitly opt into [DisplayDensity.COMPACT].
+ */
+val LocalDisplayDensity = staticCompositionLocalOf { DisplayDensity.STANDARD }
 
 /**
  * A post card's title — the feed's, a space's and 我的主题帖's at 15/22, as the Lean round's 2a sets
@@ -45,15 +58,79 @@ internal fun postCardTitleStyle(
     lineHeightSp: Float = 22f,
 ): TextStyle {
     val base = MaterialTheme.typography.titleMedium
-    val scale = sizeSp / TITLE_MEDIUM_SP
-    return base.copy(
-        fontSize = base.fontSize * scale,
-        lineHeight = base.fontSize * scale * (lineHeightSp / sizeSp),
-    )
+    return remember(base, sizeSp, lineHeightSp) {
+        val scale = sizeSp / TITLE_MEDIUM_SP
+        base.copy(
+            fontSize = base.fontSize * scale,
+            lineHeight = base.fontSize * scale * (lineHeightSp / sizeSp),
+        )
+    }
 }
 
 /** `titleMedium`'s own size, which [postCardTitleStyle] scales from. */
 private const val TITLE_MEDIUM_SP = 15f
+
+/** How far a compact card's title is pulled start-ward when it opens on a full-width bracket. */
+private const val LEADING_PUNCTUATION_HANG_EM = 0.42f
+
+/**
+ * Full-width CJK opening brackets and quotes whose glyph box begins with ~0.45em of empty space.
+ * Pulling the title out by [LEADING_PUNCTUATION_HANG_EM] lines the visible stroke up with plain-text
+ * titles and with the avatar below.
+ */
+internal fun Char.isLeadingFullWidthPunctuation(): Boolean =
+    this == '【' ||
+        this == '（' ||
+        this == '「' ||
+        this == '『' ||
+        this == '《' ||
+        this == '〈' ||
+        this == '〔'
+
+/**
+ * Computes the optical hang amount for [text] under [style], or [TextUnit.Unspecified] when the
+ * title does not open with a full-width leading punctuation glyph.
+ */
+internal fun leadingPunctuationHang(
+    text: String,
+    style: TextStyle,
+): TextUnit =
+    if (text.firstOrNull()?.isLeadingFullWidthPunctuation() == true && style.fontSize.isSp) {
+        style.fontSize * LEADING_PUNCTUATION_HANG_EM
+    } else {
+        TextUnit.Unspecified
+    }
+
+/**
+ * Shifts a single-line title start-ward by [hang] while widening its measurement budget by the same
+ * amount, so its visible stroke starts at `0dp` and its ellipsis still lands flush with the card's
+ * end padding.
+ */
+internal fun Modifier.hangFirstLineStart(hang: TextUnit): Modifier =
+    if (!hang.isSp) {
+        this
+    } else {
+        layout { measurable, constraints ->
+            val hangPx = hang.roundToPx()
+            val adjustedMax =
+                if (constraints.hasBoundedWidth) {
+                    constraints.maxWidth + hangPx
+                } else {
+                    constraints.maxWidth
+                }
+            val placeable =
+                measurable.measure(
+                    constraints.copy(
+                        minWidth = 0,
+                        maxWidth = adjustedMax,
+                    ),
+                )
+            val width = (placeable.width - hangPx).coerceIn(constraints.minWidth, constraints.maxWidth)
+            layout(width, placeable.height) {
+                placeable.placeRelative(x = -hangPx, y = 0)
+            }
+        }
+    }
 
 /** 3400 → 3.4k: the view count is a magnitude, and the card's foot has room for four characters. */
 internal fun compactCount(value: Int): String =
@@ -81,7 +158,7 @@ internal fun PostBadges(
         LockBadge(level = summary.lockLevel, description = lockBadgeDescription(summary.lockLevel))
     }
     if (showAward && summary.isAwarded) {
-        Icon(
+        PlazaIcon(
             NodeSeekIcons.Award,
             contentDescription = stringResource(Res.string.post_badge_awarded),
             // The warm role rather than primary: 加精 is a mark the site puts on a thread, not an
@@ -99,19 +176,31 @@ internal fun PostBadges(
  */
 @Composable
 internal fun PostReplyStat(post: FeedPost) {
+    val count = post.summary.commentCount
+    if (count == null) {
+        if (post.newCommentCount > 0) NewReplyBadge(post.newCommentCount)
+        return
+    }
+    if (post.newCommentCount <= 0) {
+        ReplyCount(count)
+        return
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
     ) {
-        post.summary.commentCount?.let {
-            MetaStat(
-                icon = PlazaIcons.ModeComment,
-                value = it.toString(),
-                contentDescription = stringResource(Res.string.post_reply_count, it),
-            )
-        }
-        if (post.newCommentCount > 0) NewReplyBadge(post.newCommentCount)
+        ReplyCount(count)
+        NewReplyBadge(post.newCommentCount)
     }
+}
+
+@Composable
+private fun ReplyCount(count: Int) {
+    MetaStat(
+        icon = PlazaIcons.ModeComment,
+        value = count.toString(),
+        contentDescription = stringResource(Res.string.post_reply_count, count),
+    )
 }
 
 @Composable

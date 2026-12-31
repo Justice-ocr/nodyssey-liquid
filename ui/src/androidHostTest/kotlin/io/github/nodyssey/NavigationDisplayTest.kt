@@ -1,5 +1,6 @@
 package io.github.nodyssey
 
+import androidx.activity.ComponentDialog
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.fadeIn
@@ -13,18 +14,28 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
+import androidx.compose.material3.adaptive.layout.PaneScaffoldDirective
+import androidx.compose.material3.adaptive.navigation3.rememberListDetailSceneStrategy
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
@@ -38,6 +49,7 @@ import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.NavigationEventInput
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import io.github.nodyssey.data.settings.PadLayoutMode
 import io.github.nodyssey.ui.common.THREAD_ORIGIN_FEED
 import io.github.nodyssey.ui.common.sharedThreadAvatar
 import io.github.nodyssey.ui.common.sharedThreadSurface
@@ -49,6 +61,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
 class NavigationDisplayTest {
@@ -62,11 +75,13 @@ class NavigationDisplayTest {
     private var detailClicks = 0
     private lateinit var sharedScope: SharedTransitionScope
 
+    @OptIn(ExperimentalMaterial3Api::class)
     private fun show(
         entryFade: Boolean = false,
         shared: Boolean = false,
         initiallyPredictive: Boolean = false,
         settleEntrance: Boolean = true,
+        conversation: Boolean = false,
     ) {
         predictive.value = initiallyPredictive
         val dispatcher = NavigationEventDispatcher().apply { addInput(input) }
@@ -88,6 +103,15 @@ class NavigationDisplayTest {
                         emptyMap()
                     },
                 ) {
+                    if (conversation && key is PostDetailKey && stack.topPage() === key) {
+                        ModalBottomSheet(onDismissRequest = { error("Back dismissed the conversation") }) {
+                            Text("Conversation")
+                        }
+                    }
+                    if (key is ImageViewerKey) {
+                        Box(Modifier.fillMaxSize().clickable { error("Viewer intercepted the tap") })
+                        return@NavEntry
+                    }
                     if (key == PostListKey) {
                         LazyColumn(Modifier.fillMaxSize(), state = list) {
                             items(100) { index ->
@@ -149,6 +173,83 @@ class NavigationDisplayTest {
             advanceSceneFrames()
         }
         compose.mainClock.autoAdvance = false
+    }
+
+    @Test
+    fun `closing a picture keeps the original conversation window and pops only the viewer`() {
+        show(conversation = true)
+        compose.mainClock.autoAdvance = true
+        val sheet = compose.runOnIdle { ShadowDialog.getLatestDialog() }
+        val thread = stack.last()
+        repeat(2) {
+            compose.runOnIdle { stack.add(ImageViewerKey(listOf("image"), overConversation = true)) }
+            val viewer = compose.runOnIdle { ShadowDialog.getLatestDialog() as ComponentDialog }
+            compose.runOnIdle {
+                assertTrue(viewer !== sheet && viewer.isShowing && sheet.isShowing)
+                // A second back before the next frame must not pop the thread underneath.
+                repeat(2) { viewer.onBackPressedDispatcher.onBackPressed() }
+            }
+            compose.runOnIdle {
+                assertEquals(listOf(PostListKey, thread), stack.toList())
+                assertTrue(sheet.isShowing && !viewer.isShowing)
+            }
+        }
+    }
+
+    @Test
+    fun `back in the same frame as closing a conversation picture leaves the thread intact`() {
+        show(conversation = true)
+        compose.mainClock.autoAdvance = true
+        val thread = stack.last()
+        compose.runOnIdle { stack.add(ImageViewerKey(listOf("image"), overConversation = true)) }
+        compose.runOnIdle {
+            val viewer = ShadowDialog.getLatestDialog() as ComponentDialog
+            stack.closeViewer(stack.last() as ImageViewerKey)
+            viewer.onBackPressedDispatcher.onBackPressed()
+            assertEquals(listOf(PostListKey, thread), stack.toList())
+        }
+    }
+
+    @Test
+    fun `reopening a picture during exit gives the new viewer its own back action`() {
+        show(conversation = true)
+        val thread = stack.last()
+        compose.mainClock.autoAdvance = true
+        compose.runOnIdle { stack.add(ImageViewerKey(listOf("image"), overConversation = true)) }
+        val first = compose.runOnIdle { ShadowDialog.getLatestDialog() as ComponentDialog }
+        compose.mainClock.autoAdvance = false
+        compose.runOnIdle { first.onBackPressedDispatcher.onBackPressed() }
+        advanceSceneFrames()
+        compose.runOnIdle {
+            assertTrue(first.isShowing)
+            assertEquals(thread, stack.last())
+            stack.add(ImageViewerKey(listOf("image"), overConversation = true))
+        }
+        compose.mainClock.autoAdvance = true
+        compose.runOnIdle {
+            val reopened = ShadowDialog.getLatestDialog() as ComponentDialog
+            assertTrue(reopened.isShowing)
+            reopened.onBackPressedDispatcher.onBackPressed()
+            assertEquals(listOf(PostListKey, thread), stack.toList())
+        }
+    }
+
+    @Test
+    fun `closing a regular picture without predictive back releases input to the thread`() {
+        show()
+        compose.mainClock.autoAdvance = true
+        val viewer = ImageViewerKey(listOf("image"))
+        compose.runOnIdle { stack.add(viewer) }
+        compose.runOnIdle {
+            stack.closeViewer(viewer)
+            input.completeGesture()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("screen").performTouchInput { click() }
+        compose.runOnIdle {
+            assertTrue(stack.last() is PostDetailKey)
+            assertEquals(1, detailClicks)
+        }
     }
 
     private fun assertImmediateScroll() {
@@ -281,6 +382,107 @@ class NavigationDisplayTest {
             assertEquals(2, stack.size)
             assertEquals("Cancelling after the row disappears must restore the thread's input", 1, detailClicks)
         }
+    }
+
+    @OptIn(ExperimentalMaterial3AdaptiveApi::class)
+    @Test
+    fun `hinged single-page mode avoids the hinge and suppresses back preview when predictive back is off`() {
+        val hinge = Rect(left = 180f, top = 0f, right = 200f, bottom = 1000f)
+        val directive = resolvePaneDirective(
+            base = PaneScaffoldDirective.Default.copy(maxHorizontalPartitions = 2, excludedBounds = listOf(hinge)),
+            isLandscape = true,
+            layoutMode = PadLayoutMode.SINGLE,
+        )
+        val dispatcher = NavigationEventDispatcher().apply { addInput(input) }
+        val owner = object : NavigationEventDispatcherOwner {
+            override val navigationEventDispatcher = dispatcher
+        }
+        var threadBounds = Rect.Zero
+        predictive.value = false
+        val provider = stackScopedEntryProvider(
+            destination = TopLevelDestination.HOME,
+            backStack = stack,
+            predictiveBack = { predictive.value },
+            provider = { key ->
+                NavEntry(key = key) {
+                    if (key == PostListKey) {
+                        Box(Modifier.fillMaxSize()) { Text("Home Feed") }
+                    } else {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .onGloballyPositioned { threadBounds = it.boundsInWindow() },
+                        ) {
+                            Text("Thread ${(key as PostDetailKey).postId}")
+                        }
+                    }
+                }
+            },
+        )
+        compose.setContent {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
+                MaterialTheme {
+                    val strategy = rememberListDetailSceneStrategy<NavKey>(directive = directive)
+                    SinglePaneHingeAvoidance(
+                        excludedBounds = directive.excludedBounds,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        val entries = rememberDecoratedNavEntries(
+                            backStack = stack,
+                            entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
+                            entryProvider = provider,
+                        )
+                        NodysseyNavDisplay(
+                            entries = entries,
+                            predictiveBack = predictive.value,
+                            eink = false,
+                            sceneStrategies = listOf(strategy),
+                            onBack = { stack.removeLastOrNull() },
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { stack.add(PostDetailKey(1L)) }
+        compose.waitForIdle()
+
+        // The single-pane thread stays strictly to the left of the physical hinge [180..200].
+        assertTrue("Expected non-empty thread bounds, got $threadBounds", threadBounds.width > 0f)
+        assertTrue("Thread bounds $threadBounds must stay clear of hinge $hinge", threadBounds.right <= hinge.left)
+        val restingBounds = threadBounds
+
+        // With predictive back disabled, swiping from the edge must not preview the previous screen or move the thread.
+        compose.runOnIdle { input.startAndProgress(NavigationEvent.EDGE_LEFT) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Home Feed").assertDoesNotExist()
+        compose.onNodeWithText("Thread 1").assertIsDisplayed()
+        assertEquals(restingBounds, threadBounds)
+        assertEquals(listOf<NavKey>(PostListKey, PostDetailKey(1L)), stack.toList())
+
+        // Cancelling the swipe keeps the thread; completing pops cleanly back to the list.
+        compose.runOnIdle { input.cancel() }
+        compose.waitForIdle()
+        assertEquals(listOf<NavKey>(PostListKey, PostDetailKey(1L)), stack.toList())
+
+        // Enabling predictive back reveals the previous screen mid-swipe while still staying clear of the hinge.
+        compose.runOnIdle { predictive.value = true }
+        compose.waitForIdle()
+        compose.runOnIdle { input.startAndProgress(NavigationEvent.EDGE_LEFT) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Home Feed").assertIsDisplayed()
+        compose.runOnIdle { input.cancel() }
+        compose.waitForIdle()
+
+        // Nested detail pops one entry at a time on completion.
+        compose.runOnIdle {
+            predictive.value = false
+            stack.add(PostDetailKey(2L))
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { input.completeGesture() }
+        compose.waitForIdle()
+        assertEquals(listOf<NavKey>(PostListKey, PostDetailKey(1L)), stack.toList())
     }
 
     private class BackInput : NavigationEventInput() {

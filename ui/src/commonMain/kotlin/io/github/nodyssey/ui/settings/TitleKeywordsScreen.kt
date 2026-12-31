@@ -42,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -51,7 +52,6 @@ import io.github.nodyssey.data.Board
 import io.github.nodyssey.data.TitleAlertRule
 import io.github.nodyssey.model.TitleKeywordKind
 import io.github.nodyssey.ui.common.ToolSectionCard
-import io.github.nodyssey.ui.common.ToolTopBar
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_cancel
 import io.github.nodyssey.ui.resources.action_done
@@ -72,17 +72,21 @@ import io.github.nodyssey.ui.resources.keywords_remove
 import io.github.nodyssey.ui.resources.keywords_rule_regex
 import io.github.nodyssey.ui.resources.keywords_section_rules
 import io.github.nodyssey.ui.resources.keywords_section_scope
+import io.github.nodyssey.ui.resources.notify_rules_local_only
 import io.github.nodyssey.ui.resources.radar_add_rule
 import io.github.nodyssey.ui.resources.radar_count
 import io.github.nodyssey.ui.resources.radar_plain
 import io.github.nodyssey.ui.resources.radar_title
 import io.github.nodyssey.ui.resources.search_all_boards
+import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.PlazaFieldDefaults
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.SectionLabel
+import io.github.plaza.designsys.component.rememberOneHandAppBarState
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.readableWidth
@@ -118,17 +122,24 @@ fun TitleKeywordsScreen(
     onInputChange: (String) -> Unit,
     onAdd: () -> Unit,
     onRemove: (String) -> Unit,
-    onRemoveAlertRule: (TitleAlertRule) -> Unit,
-    onRegexChange: (Boolean) -> Unit,
-    onCategorySlugsChange: (List<String>) -> Unit,
-    onExcludedWordsChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onRemoveAlertRule: (TitleAlertRule) -> Unit = {},
+    onRegexChange: (Boolean) -> Unit = {},
+    onCategorySlugsChange: (List<String>) -> Unit = {},
+    onExcludedWordsChange: (String) -> Unit = {},
 ) {
     val alerts = state.kind == TitleKeywordKind.ALERT
     val displayedRules = if (alerts) state.alertRules else state.keywords.map { TitleAlertRule(it, false) }
+    val appBarState = rememberOneHandAppBarState()
     Scaffold(
-        modifier = modifier,
-        topBar = { ToolTopBar(stringResource(if (alerts) Res.string.radar_title else Res.string.keywords_block_title), onBack) },
+        modifier = modifier.nestedScroll(appBarState.nestedScrollConnection),
+        topBar = {
+            AdaptiveTopBar(
+                title = stringResource(if (alerts) Res.string.radar_title else Res.string.keywords_block_title),
+                state = appBarState,
+                onBack = onBack,
+            )
+        },
     ) { padding ->
         Column(
             modifier = Modifier
@@ -142,7 +153,16 @@ fun TitleKeywordsScreen(
             LayerCard(containerColor = MaterialTheme.colorScheme.primaryContainer, contentPadding = PaddingValues(Spacing.lg)) {
                 Text(stringResource(Res.string.keywords_section_rules), style = MaterialTheme.typography.labelLarge)
                 Text(stringResource(Res.string.radar_count, displayedRules.size), style = MaterialTheme.typography.headlineMedium)
-                Text(stringResource(if (alerts) Res.string.keywords_alert_footer else Res.string.keywords_block_footer), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    stringResource(
+                        when {
+                            !alerts -> Res.string.keywords_block_footer
+                            platformHasBackgroundNotificationPolling -> Res.string.keywords_alert_footer
+                            else -> Res.string.notify_rules_local_only
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
             ToolSectionCard(stringResource(Res.string.radar_add_rule), Icons.Default.Search) {
                 if (alerts) {
@@ -220,7 +240,7 @@ fun TitleKeywordsScreen(
                                 IconButton(onClick = {
                                     if (alerts) onRemoveAlertRule(rule) else onRemove(rule.text)
                                 }) {
-                                    Icon(Icons.Default.Close, contentDescription = stringResource(Res.string.keywords_remove, rule.text))
+                                    PlazaIcon(Icons.Default.Close, contentDescription = stringResource(Res.string.keywords_remove, rule.text))
                                 }
                             },
                         )

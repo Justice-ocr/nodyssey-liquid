@@ -4,11 +4,13 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import io.github.nodyssey.core.ActiveSite
 import io.github.nodyssey.core.NodeSeekSite
+import io.github.nodyssey.core.Site
 import io.github.nodyssey.core.net.DynamicSignTransport
 import io.github.nodyssey.core.net.NodeSeekJsonClient
 import io.github.nodyssey.data.AppCacheStore
 import io.github.nodyssey.data.AssetsRepository
 import io.github.nodyssey.data.AwardRepository
+import io.github.nodyssey.data.BookmarksSync
 import io.github.nodyssey.data.CategoryRepository
 import io.github.nodyssey.data.CollectedPostMetaStore
 import io.github.nodyssey.data.CommunityRepository
@@ -36,6 +38,7 @@ import io.github.nodyssey.data.OfflineFirstPostRepository
 import io.github.nodyssey.data.OfflineLibrary
 import io.github.nodyssey.data.OfflineThreadReader
 import io.github.nodyssey.data.PostCollectionWriter
+import io.github.nodyssey.data.PostPinWriter
 import io.github.nodyssey.data.PostReactionWriter
 import io.github.nodyssey.data.PostRepository
 import io.github.nodyssey.data.ProfileRepository
@@ -58,6 +61,7 @@ import io.github.nodyssey.data.attendance.AttendanceSession
 import io.github.nodyssey.data.attendance.AttendanceWriteGate
 import io.github.nodyssey.data.attendance.AutoAttendance
 import io.github.nodyssey.data.attendance.MultiAccountAttendance
+import io.github.nodyssey.data.calculator.DefaultVpsCalculatorRepository
 import io.github.nodyssey.data.composer.CommentComposerRepository
 import io.github.nodyssey.data.composer.DefaultCommentComposerRepository
 import io.github.nodyssey.data.composer.DefaultPostComposerRepository
@@ -68,7 +72,10 @@ import io.github.nodyssey.data.composer.ImageUploader
 import io.github.nodyssey.data.composer.PostComposerRepository
 import io.github.nodyssey.data.composer.PostEditor
 import io.github.nodyssey.data.createPreferenceDataStore
+import io.github.nodyssey.data.diagnostics.AppIdentity
+import io.github.nodyssey.data.diagnostics.ForumResponseDiagnostics
 import io.github.nodyssey.data.diagnostics.NetworkDiagnostics
+import io.github.nodyssey.data.diagnostics.SessionSummary
 import io.github.nodyssey.data.dns.DataStoreDohSettings
 import io.github.nodyssey.data.dns.DohCapabilities
 import io.github.nodyssey.data.dns.DohSettings
@@ -78,6 +85,7 @@ import io.github.nodyssey.data.dns.resolvesOverHttps
 import io.github.nodyssey.data.imagehost.DataStoreImageHostSettings
 import io.github.nodyssey.data.imagehost.DefaultImageHostRepository
 import io.github.nodyssey.data.imagehost.ImageHostRepository
+import io.github.nodyssey.data.imagehost.NodeImageAuthSession
 import io.github.nodyssey.data.local.createNodeSeekDatabase
 import io.github.nodyssey.data.lottery.LotteryRepository
 import io.github.nodyssey.data.lottery.LotteryStore
@@ -89,11 +97,12 @@ import io.github.nodyssey.data.offline.OfflineImageSource
 import io.github.nodyssey.data.offline.OfflineSettingsStore
 import io.github.nodyssey.data.offline.OfflineWorkScheduler
 import io.github.nodyssey.data.offline.RoomOfflineLibrary
+import io.github.nodyssey.data.probe.DataStoreProbeCredentialStore
+import io.github.nodyssey.data.probe.DefaultProbeRepository
 import io.github.nodyssey.data.proxy.DataStoreProxySettings
 import io.github.nodyssey.data.proxy.ProxyClientKind
 import io.github.nodyssey.data.proxy.ProxyConnectionTester
 import io.github.nodyssey.data.proxy.ProxySettings
-import io.github.nodyssey.data.proxy.ProxyType
 import io.github.nodyssey.data.proxy.routes
 import io.github.nodyssey.data.security.LegacySecretMigration
 import io.github.nodyssey.data.security.PlaintextSecretCipher
@@ -110,6 +119,7 @@ import io.github.nodyssey.data.settings.SettingsRepository
 import io.github.nodyssey.data.sticker.GitHubStickerSource
 import io.github.nodyssey.data.sticker.StickerLibrary
 import io.github.nodyssey.data.update.AppUpdateRepository
+import io.github.nodyssey.data.update.ExternalAppUpdateRepository
 import io.github.nodyssey.di.AppContainer
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.AppDispatchers
@@ -125,22 +135,26 @@ import io.github.plaza.core.net.CookieScrubbingTransport
 import io.github.plaza.core.net.EncryptedNameResolution
 import io.github.plaza.core.net.EncryptedResolver
 import io.github.plaza.core.net.HttpRequest
+import io.github.plaza.core.net.HttpResponse
+import io.github.plaza.core.net.HttpTransport
 import io.github.plaza.core.net.NSUrlSessionTransport
 import io.github.plaza.core.net.ProxiedUrlSession
 import io.github.plaza.core.net.ProxyRoute
-import io.github.plaza.core.net.ProxyRouteType
 import io.github.plaza.core.net.RetryingTransport
 import io.github.plaza.core.net.SessionCookies
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
 import io.github.plaza.core.net.SiteHtmlClient
+import io.github.plaza.core.net.UploadProgress
 import io.github.plaza.core.net.UserAgent
 import io.github.plaza.core.net.WebUrl
+import io.github.plaza.core.net.appleEphemeralUrlSession
 import io.github.plaza.core.net.appleUrlSession
 import io.github.plaza.core.net.deviceAcceptLanguage
 import io.github.plaza.core.readAppVersion
 import io.github.plaza.core.runCatchingExceptCancellation
 import io.github.plaza.core.update.ApkInstaller
+import io.github.plaza.core.update.IosUpdateManifestSource
 import io.github.plaza.core.update.isPreReleaseVersionName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -161,13 +175,12 @@ import platform.UserNotifications.UNUserNotificationCenter
  * of the thirty-six members as the same expression on both platforms, because steps A5–A7 put the
  * repositories, the database and the network contracts in `commonMain`; D3c sent the six image-host
  * clients and the vote signature after them, so [imageHostRepository] joined them. What is left here
- * is two sessions, a cookie jar, three directories and the three seams gathered in `Unavailable.kt`.
+ * is two sessions, a cookie jar, three directories and the platform services below.
  *
  * **Two sessions, where Android has three clients.** The split is the same one and drawn for the same
  * reason: [forumSession] carries the NodeSeek cookies and stamps the forum's `Referer`, and
  * [imageHostSession] carries neither, because every host behind it is a third party holding a
- * bearer-equivalent secret. Android's third client is the GitHub update check, which this platform
- * does not make.
+ * bearer-equivalent secret. The GitHub update check also uses the cookie-free session.
  *
  * **The proxy is a rebuilt session rather than a selector.** `NSURLSession` takes its proxy in
  * `connectionProxyDictionary`, which is part of the configuration a session is created from, so a
@@ -220,22 +233,8 @@ class IosAppContainer(
      */
     private fun proxyRoute(kind: ProxyClientKind): Flow<ProxyRoute?> =
         proxySettings.config
-            .map { config ->
-                if (!config.routes(kind)) {
-                    null
-                } else {
-                    ProxyRoute(
-                        type = when (config.type) {
-                            ProxyType.HTTP -> ProxyRouteType.HTTP
-                            ProxyType.SOCKS -> ProxyRouteType.SOCKS
-                        },
-                        host = config.host,
-                        port = config.port,
-                        username = config.username,
-                        password = config.password,
-                    )
-                }
-            }.distinctUntilChanged()
+            .map { config -> config.takeIf { it.routes(kind) }?.toProxyRoute() }
+            .distinctUntilChanged()
 
     /**
      * The session the forum, its JSON and its pictures all go through.
@@ -264,6 +263,7 @@ class IosAppContainer(
 
     private val encryptedTransport by lazy {
         AppleEchTransport(
+            routeNetwork = IosImageNetworkMonitor::routeNetwork,
             fallback = NSUrlSessionTransport { forumSession.current },
             config = { dohPolicy.currentConfig() },
             usesProxy = { proxySettings.config.first().routes(ProxyClientKind.FORUM) },
@@ -272,8 +272,11 @@ class IosAppContainer(
             referer = "${NodeSeekSite.BASE_URL}/",
             sessionCookies = sessionCookies,
             byteSession = { forumSession.current },
+            forumResponses = ForumResponseDiagnostics(NodeSeekSite.CONFIG, clock, forumFailureStore::save),
         )
     }
+
+    private val cookieScrubbingTransport by lazy { CookieScrubbingTransport(encryptedTransport, sessionCookies) }
 
     internal suspend fun fetchForumImage(url: String, maxBytes: Long = 32L * 1024 * 1024): AppleEchResponse? =
         runCatchingExceptCancellation {
@@ -320,7 +323,7 @@ class IosAppContainer(
         accountRequests.guard(
             RetryingTransport(
                 DynamicSignTransport(
-                    CookieScrubbingTransport(encryptedTransport, sessionCookies),
+                    cookieScrubbingTransport,
                     userAgent.value,
                 ),
             ),
@@ -330,6 +333,34 @@ class IosAppContainer(
     private val htmlClient by lazy { SiteHtmlClient(transport, dispatchers, NodeSeekSite.CONFIG) }
 
     private val jsonClient by lazy { NodeSeekJsonClient(transport, dispatchers) }
+
+    override val vpsCalculatorRepository by lazy {
+        DefaultVpsCalculatorRepository(
+            dataStore = createPreferenceDataStore("vps-calculator"),
+            http = NSUrlSessionTransport { imageHostSession.current },
+            dispatchers = dispatchers,
+            clock = clock,
+        )
+    }
+
+    override val probeRepository by lazy {
+        val session = ProxiedUrlSession(appScope, proxyRoute(ProxyClientKind.THIRD_PARTY)) { proxy ->
+            appleUrlSession(
+                userAgent = userAgent.value,
+                acceptLanguage = acceptLanguage,
+                cookies = null,
+                proxy = proxy,
+                followRedirects = false,
+            )
+        }
+        DefaultProbeRepository(
+            dataStore = createPreferenceDataStore("server-probes"),
+            http = NSUrlSessionTransport { session.current },
+            clock = clock,
+            dispatchers = dispatchers,
+            credentials = DataStoreProbeCredentialStore(secretStore("server-probe-credentials"), secretCipher),
+        )
+    }
 
     override val lotteryRepository: LotteryRepository by lazy {
         val site = ActiveSite.current
@@ -372,7 +403,9 @@ class IosAppContainer(
         DataStoreProxySettings(secretStore("proxy"), secretCipher)
     }
 
-    override val proxyConnectionTester: ProxyConnectionTester by lazy { IosProxyConnectionTester(jsonClient) }
+    override val proxyConnectionTester: ProxyConnectionTester by lazy {
+        IosProxyConnectionTester(userAgent.value, acceptLanguage, dispatchers)
+    }
 
     private val dohSettings: DohSettings by lazy { DataStoreDohSettings(createPreferenceDataStore("dns")) }
 
@@ -385,28 +418,37 @@ class IosAppContainer(
                 url = NodeSeekSite.BASE_URL,
                 host = WebUrl.parse(NodeSeekSite.BASE_URL)?.host.orEmpty(),
                 clock = clock,
-                encrypted = { if (encryptedTransport.isEnabled()) encryptedTransport.executeBytes(HttpRequest(NodeSeekSite.BASE_URL)).remoteAddress else null },
-                usesEncrypted = { encryptedTransport.isEnabled() },
+                transport = { encryptedTransport },
             ),
             capabilities = DohCapabilities(
                 canChooseRecordTypes = true,
                 canFallBackToSystem = false,
                 triesServersInOrder = true,
             ),
+            networkGeneration = IosImageNetworkMonitor.generation,
             pausedForProxy = dohPolicy.pausedForProxy,
         )
     }
 
-    /**
-     * No 网络自检 here yet, and 设置 leaves the row out rather than offering half of one.
-     *
-     * The screen's value is the breakdown — where in a request the time went — and on this platform
-     * that means `NSURLSessionTaskTransactionMetrics`, which arrives on a session delegate rather
-     * than as a return value. `ProxiedUrlSession` builds its sessions per proxy config and none of
-     * them carries such a delegate today, so wiring one is a change to how sessions are made, not a
-     * class to add beside them. Null until that is done.
-     */
-    override val networkDiagnostics: NetworkDiagnostics? = null
+    private val forumFailureStore by lazy { IosForumFailureStore(ActiveSite.current, clock) }
+
+    /** The probes follow the same transport and proxy settings as forum and update reads. */
+    override val networkDiagnostics: NetworkDiagnostics by lazy {
+        IosNetworkDiagnostics(
+            forum = cookieScrubbingTransport,
+            updates = NSUrlSessionTransport { imageHostSession.current },
+            userAgent = userAgent,
+            updatesUrl = UPDATE_MANIFEST_BASE_URL + IosUpdateManifestSource.MANIFEST,
+            appVersion = appVersion.name,
+            proxyConfig = { proxySettings.config.first() },
+            dohConfig = { dohPolicy.currentConfig() },
+            session = {
+                val state = sessionRepository.peek()
+                SessionSummary(state.isSignedIn, state.hasClearance, sessionCookies.cookieNames(), AppIdentity("WKWebView", "WebKit"))
+            },
+            failures = forumFailureStore,
+        )
+    }
 
     /**
      * Start the policy at construction so WebKit receives the effective resolver before a native
@@ -446,7 +488,13 @@ class IosAppContainer(
             collectedPostMetaStore,
             historyAccounts = historyAccounts,
             showHomePinnedPosts = settingsRepository.settings.map { it.showHomePinnedPosts }.distinctUntilChanged(),
+            pins = PostPinWriter(jsonClient),
+            onCollectionChanged = { bookmarksSync.invalidate() },
         )
+    }
+
+    override val bookmarksSync: BookmarksSync by lazy {
+        BookmarksSync(userSpaceRepository, collectedPostMetaStore, offlineLibrary, clock, appScope, accountRequests)
     }
 
     override val collectedPostMetaStore: CollectedPostMetaStore by lazy {
@@ -469,6 +517,7 @@ class IosAppContainer(
         SettingsRepository(
             dataStore = createPreferenceDataStore("settings"),
             devChannelDefault = isPreReleaseVersionName(appVersion.name),
+            oneHandModeDefault = false,
         )
     }
 
@@ -554,6 +603,7 @@ class IosAppContainer(
             }
             val cookies = SessionCookies(NodeSeekSite.CONFIG, AppleCookieStore(storage))
             val encrypted = AppleEchTransport(
+                routeNetwork = IosImageNetworkMonitor::routeNetwork,
                 fallback = NSUrlSessionTransport { isolated.current }, config = { dohPolicy.currentConfig() },
                 usesProxy = { proxySettings.config.first().routes(ProxyClientKind.FORUM) },
                 userAgent = userAgent.value, acceptLanguage = acceptLanguage, referer = "${NodeSeekSite.BASE_URL}/",
@@ -614,11 +664,65 @@ class IosAppContainer(
         )
     }
 
+    private val forumAuthorizationTransport by lazy {
+        val noRedirectFallback = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest, onUploadProgress: UploadProgress?): HttpResponse {
+                val proxy = proxyRoute(ProxyClientKind.FORUM).first()
+                val session = appleUrlSession(
+                    userAgent = userAgent.value,
+                    acceptLanguage = acceptLanguage,
+                    referer = "${NodeSeekSite.BASE_URL}/",
+                    proxy = proxy,
+                    followRedirects = false,
+                )
+                return try {
+                    NSUrlSessionTransport { session }.execute(request, onUploadProgress)
+                } finally {
+                    session.finishTasksAndInvalidate()
+                }
+            }
+        }
+        val encryptedNoRedirect = AppleEchTransport(
+            routeNetwork = IosImageNetworkMonitor::routeNetwork,
+            fallback = noRedirectFallback,
+            config = { dohPolicy.currentConfig() },
+            usesProxy = { proxySettings.config.first().routes(ProxyClientKind.FORUM) },
+            userAgent = userAgent.value,
+            acceptLanguage = acceptLanguage,
+            referer = "${NodeSeekSite.BASE_URL}/",
+            sessionCookies = sessionCookies,
+            byteSession = { forumSession.current },
+            followRedirects = false,
+        )
+        accountRequests.guard(CookieScrubbingTransport(encryptedNoRedirect, sessionCookies))
+    }
+
     override val imageHostRepository: ImageHostRepository by lazy {
+        val supportsNodeImageAuth = ActiveSite.current == Site.NODESEEK
         DefaultImageHostRepository(
             settings = DataStoreImageHostSettings(secretStore("imagehost"), secretCipher),
             http = NSUrlSessionTransport { imageHostSession.current },
             dispatchers = dispatchers,
+            forumAuthorizationHttp = if (supportsNodeImageAuth) forumAuthorizationTransport else null,
+            createNodeImageAuthSession = if (supportsNodeImageAuth) {
+                {
+                    val proxy = proxyRoute(ProxyClientKind.THIRD_PARTY).first()
+                    val session = appleEphemeralUrlSession(
+                        userAgent = userAgent.value,
+                        acceptLanguage = acceptLanguage,
+                        proxy = proxy,
+                        followRedirects = false,
+                    )
+                    object : NodeImageAuthSession {
+                        override val http = NSUrlSessionTransport { session }
+                        override fun close() {
+                            session.finishTasksAndInvalidate()
+                        }
+                    }
+                }
+            } else {
+                null
+            },
         )
     }
 
@@ -627,16 +731,20 @@ class IosAppContainer(
     }
 
     override val mailRepository: MailRepository by lazy {
+        val apiSession = ProxiedUrlSession(appScope, proxyRoute(ProxyClientKind.THIRD_PARTY)) { proxy ->
+            appleUrlSession(userAgent.value, acceptLanguage, cookies = null, proxy = proxy, followRedirects = false)
+        }
         val mailSession = ProxiedUrlSession(appScope, proxyRoute(ProxyClientKind.THIRD_PARTY)) { proxy ->
             appleUrlSession(
                 userAgent = userAgent.value,
                 acceptLanguage = acceptLanguage,
                 proxy = proxy,
+                followRedirects = false,
             )
         }
         DefaultMailRepository(
             credentials = DataStoreMailCredentialStore(secretStore("seek-mail"), secretCipher),
-            http = NSUrlSessionTransport { imageHostSession.current },
+            http = NSUrlSessionTransport { apiSession.current },
             dispatchers = dispatchers,
             sessionCookies = cookieStore,
             sessionHttp = NSUrlSessionTransport { mailSession.current },
@@ -694,7 +802,22 @@ class IosAppContainer(
 
     override val appVersion: AppVersion by lazy { readAppVersion() }
 
-    override val appUpdateRepository: AppUpdateRepository get() = NoAppUpdates
+    override val appUpdateRepository: AppUpdateRepository by lazy {
+        val repository = "weishiair/nodyssey"
+        val source = IosUpdateManifestSource(
+            transport = NSUrlSessionTransport { imageHostSession.current },
+            manifestBaseUrl = UPDATE_MANIFEST_BASE_URL,
+            repository = repository,
+        )
+        ExternalAppUpdateRepository(
+            loadReleases = source::releases,
+            store = settingsRepository,
+            clock = clock,
+            scope = CoroutineScope(appScope.coroutineContext + dispatchers.main),
+            currentVersionName = appVersion.name,
+            sourceId = "pages:$repository:ios",
+        )
+    }
 
     override val apkInstaller: ApkInstaller get() = NoApkInstaller
 
@@ -704,6 +827,8 @@ class IosAppContainer(
     override val crashReportStore: CrashReportStore get() = NoCrashReports
 
     private companion object {
+        const val UPDATE_MANIFEST_BASE_URL = "https://weishiair.github.io/nodyssey/"
+
         /** Sixty seconds, as `DefaultAppContainer` gives its image-host client, and for its reason. */
         const val IMAGE_HOST_TIMEOUT_SECONDS = 60.0
     }

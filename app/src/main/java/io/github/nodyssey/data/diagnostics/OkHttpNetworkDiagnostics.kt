@@ -59,7 +59,7 @@ data class BrowserIdentities(
  * are already open: a probe that reused one would report no DNS, no handshake and a first byte in
  * twelve milliseconds, describing a connection the reader's next cold request will not get.
  */
-class OkHttpNetworkDiagnostics(
+internal class OkHttpNetworkDiagnostics(
     private val forumClient: () -> OkHttpClient,
     private val updatesClient: () -> OkHttpClient,
     private val updatesUrl: String,
@@ -72,7 +72,17 @@ class OkHttpNetworkDiagnostics(
     /** Read at report time, not held: the jar changes under this screen while it is open. */
     private val session: () -> SessionSummary,
     private val dispatchers: AppDispatchers,
+    private val postResponses: PostResponseDiagnosticStore? = null,
+    private val webViewTrace: WebViewTraceReader? = null,
 ) : NetworkDiagnostics {
+    override suspend fun recentPostFailure(): PostResponseDiagnostic? = withContext(dispatchers.io) { postResponses?.read() }
+
+    override suspend fun clearPostFailure() = withContext(dispatchers.io) { postResponses?.clear() ?: Unit }
+
+    override suspend fun recentSearchFailure(): PostResponseDiagnostic? = withContext(dispatchers.io) { postResponses?.read(ForumRequestKind.SEARCH) }
+
+    override suspend fun clearSearchFailure() = withContext(dispatchers.io) { postResponses?.clear(ForumRequestKind.SEARCH) ?: Unit }
+
     override suspend fun environment(): NetworkEnvironment {
         val proxy = proxyConfig.first()
         val doh = dohConfig.first()
@@ -147,6 +157,47 @@ class OkHttpNetworkDiagnostics(
             }
         }
 
+    /**
+     * The two reads one after another, native first — concurrent reads would measure each other's
+     * contention, and the comparison is only worth the difference it exposes.
+     */
+    override suspend fun egressComparison(): EgressComparison? {
+        val reader = webViewTrace ?: return null
+        val native = withContext(dispatchers.io) { nativeTraceRead() }
+        val webView = reader.read(NodeSeekSite.BASE_URL + CLOUDFLARE_TRACE_PATH)
+        return compareEgress(native, webView)
+    }
+
+    private fun nativeTraceRead(): EgressRead {
+        val client =
+            forumClient()
+                .newBuilder()
+                .connectionPool(probeConnectionPool())
+                .callTimeout(TRACE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+                .build()
+        val request =
+            Request
+                .Builder()
+                .url(NodeSeekSite.BASE_URL + CLOUDFLARE_TRACE_PATH)
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .build()
+        return runCatchingExceptCancellation {
+            client.newCall(request).execute().use { response ->
+                if (response.code !in 200..299) {
+                    EgressRead.Failed(EgressFailure.HTTP, response.code)
+                } else {
+                    EgressRead.Body(response.body.string())
+                }
+            }
+        }.getOrElse { failure ->
+            if (failure is IOException) {
+                EgressRead.Failed(EgressFailure.NETWORK)
+            } else {
+                EgressRead.Failed(EgressFailure.UNAVAILABLE)
+            }
+        }
+    }
+
     private fun checkEchControl(client: OkHttpClient): String {
         val routeEchBytes = AtomicInteger()
         return runCatchingExceptCancellation {
@@ -196,6 +247,8 @@ class OkHttpNetworkDiagnostics(
          */
         fun probeConnectionPool() = ConnectionPool(0, 1, TimeUnit.NANOSECONDS)
 
+        const val TRACE_TIMEOUT_MILLIS = 15_000L
+
         /**
          * Loopback by inspection rather than by [InetAddress.isLoopbackAddress], which resolves a
          * name — a DNS lookup on the main path of a screen whose whole subject is slow DNS, for a
@@ -209,13 +262,14 @@ class OkHttpNetworkDiagnostics(
 
 /** Keep only Cloudflare's fixed ECH result, never the client's public IP or other trace fields. */
 internal fun echControlSummary(status: Int, body: String, routeEchBytes: Int): String {
-    val sni = if (status in 200..299) {
-        body.lineSequence().map(String::trim).singleOrNull { it.startsWith("sni=") }
-            ?.substringAfter("=")?.takeIf { it in setOf("encrypted", "plaintext", "off") }
-    } else {
-        null
-    }
+    val sni = traceSni(status, body)
     return "HTTP $status; sni=${sni ?: "unknown"}; route_ech_bytes=$routeEchBytes"
+}
+
+internal fun traceSni(status: Int, body: String): String? {
+    if (status !in 200..299) return null
+    return body.lineSequence().map(String::trim).singleOrNull { it.startsWith("sni=") }
+        ?.substringAfter("=")?.takeIf { it in setOf("encrypted", "plaintext", "off") }
 }
 
 /**
@@ -226,7 +280,7 @@ internal fun echControlSummary(status: Int, body: String, routeEchBytes: Int): S
  * therefore attached to a client built for this one probe, which is the only way the fields below can
  * be plain `var`s describing a single request.
  */
-private class ProbeRecorder(private val trace: ProbeTraceRecorder) : EventListener() {
+internal class ProbeRecorder(private val trace: ProbeTraceRecorder) : EventListener() {
     private var callStart = 0L
     private var dnsStart = 0L
     private var dnsEnd = 0L

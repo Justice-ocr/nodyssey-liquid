@@ -7,15 +7,14 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.nodyssey.data.dns.DefaultDohServers
 import io.github.nodyssey.data.dns.DnsResolution
-import io.github.nodyssey.data.dns.DnsResolutionTester
 import io.github.nodyssey.data.dns.DohCapabilities
 import io.github.nodyssey.data.dns.DohConfig
 import io.github.nodyssey.data.dns.DohConfigProblem
 import io.github.nodyssey.data.dns.DohProvider
 import io.github.nodyssey.data.dns.DohServer
 import io.github.nodyssey.data.dns.DohServerProblem
-import io.github.nodyssey.data.dns.DohSettings
 import io.github.nodyssey.data.dns.DohSupport
+import io.github.nodyssey.data.dns.RecentConnectionCheck
 import io.github.nodyssey.data.dns.dohServerProblem
 import io.github.nodyssey.data.dns.nextCustomId
 import io.github.nodyssey.data.dns.parseBootstrapAddresses
@@ -24,12 +23,13 @@ import io.github.nodyssey.ui.account.AccountMessage
 import io.github.nodyssey.ui.account.toAccountMessage
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.doh_saved
+import io.github.plaza.core.AppClock
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.take
@@ -48,53 +48,78 @@ import kotlinx.coroutines.launch
  * ([DohSettingsUiState.editing]), checked when its sheet is closed with 确定 rather than at 保存, so
  * the list itself never holds a row that could not be saved.
  *
- * 测试解析 saves first and then asks. That is what makes the answer worth reading: it is the resolver
+ * 测试连接 saves first and then asks. That is what makes the answer worth reading: it is the resolver
  * every other request in the app will use from that moment, not a resolver assembled for the test.
  */
 class DohSettingsViewModel(
-    private val settings: DohSettings,
-    private val tester: DnsResolutionTester,
-    capabilities: DohCapabilities,
-    pausedForProxy: Flow<Boolean> = flowOf(false),
+    private val doh: DohSupport,
+    private val clock: AppClock,
 ) : ViewModel() {
+    private val settings = doh.settings
+    private val webAssist = doh.webAssist
+    private val ordered = doh.capabilities.triesServersInOrder
+
     // Seeded in this platform's shape, so the frame before the stored list arrives does not show two
     // radio buttons on where only one server can be used.
     private val _uiState =
         MutableStateFlow(
             DohSettingsUiState(
-                capabilities = capabilities,
-                servers = DefaultDohServers.forScreen(capabilities.triesServersInOrder),
+                capabilities = doh.capabilities,
+                servers = DefaultDohServers.forScreen(ordered),
+                pausedForProxy = doh.pausedForProxy.value,
+                webAssistAvailable = webAssist != null,
             ),
         )
     val uiState: StateFlow<DohSettingsUiState> = _uiState.asStateFlow()
 
-    private val ordered = capabilities.triesServersInOrder
     private var probe: Job? = null
 
     init {
-        pausedForProxy
-            .onEach { paused ->
-                if (paused) probe?.cancel()
-                _uiState.update { it.copy(pausedForProxy = paused, testing = if (paused) false else it.testing, testFailure = null, resolution = null) }
-            }.launchIn(viewModelScope)
+        doh.pausedForProxy.onEach { paused ->
+            if (paused) clearCheck()
+            _uiState.update { it.copy(pausedForProxy = paused) }
+        }.launchIn(viewModelScope)
+        doh.networkGeneration.drop(1).onEach { clearCheck() }.launchIn(viewModelScope)
         settings.config
             .take(1)
             .onEach { config ->
+                val recent = doh.recentCheck?.takeIf {
+                    it.config == config && it.networkGeneration == doh.networkGeneration.value && !doh.pausedForProxy.value
+                }
                 _uiState.update {
                     it.copy(
                         enabled = config.enabled,
                         servers = config.servers.forScreen(ordered),
                         includeIPv6 = config.includeIPv6,
                         fallbackToSystem = config.fallbackToSystem,
+                        smartRoute = config.smartRoute,
+                        resolution = recent?.resolution,
+                        testedAtMillis = recent?.testedAtMillis,
                     )
                 }
             }.launchIn(viewModelScope)
+        webAssist?.recovery?.onEach { value -> _uiState.update { it.copy(webRecovery = value) } }?.launchIn(viewModelScope)
+        webAssist?.webFirst?.onEach { value -> _uiState.update { it.copy(webCompat = value) } }?.launchIn(viewModelScope)
+    }
+
+    /** 安全检查时用内置网页代为加载: saved at once and read by the next request, like the master switch. */
+    fun setWebRecovery(value: Boolean) {
+        val assist = webAssist ?: return
+        _uiState.update { it.copy(webRecovery = value) }
+        viewModelScope.launch { assist.setRecovery(value) }
+    }
+
+    /** 网页兼容模式, which only means something while [setWebRecovery] is on. */
+    fun setWebCompat(value: Boolean) {
+        val assist = webAssist ?: return
+        _uiState.update { it.copy(webCompat = value) }
+        viewModelScope.launch { assist.setWebFirst(value) }
     }
 
     /** The one control here that is not part of the draft — see the class KDoc. */
     fun setEnabled(value: Boolean) {
         if (_uiState.value.pausedForProxy) return
-        _uiState.update { it.copy(enabled = value, problem = null, testFailure = null, resolution = null) }
+        editConfig { it.copy(enabled = value, problem = null) }
         viewModelScope.launch { settings.setEnabled(value) }
     }
 
@@ -201,11 +226,14 @@ class DohSettingsViewModel(
         _uiState.update { it.copy(editing = null) }
     }
 
+    fun setSmartRoute(value: Boolean) =
+        editConfig { it.copy(smartRoute = value) }
+
     fun setIncludeIPv6(value: Boolean) =
-        _uiState.update { it.copy(includeIPv6 = value, testFailure = null, resolution = null) }
+        editConfig { it.copy(includeIPv6 = value) }
 
     fun setFallbackToSystem(value: Boolean) =
-        _uiState.update { it.copy(fallbackToSystem = value, testFailure = null) }
+        editConfig { it.copy(fallbackToSystem = value) }
 
     fun save() {
         val config = validated() ?: return
@@ -216,36 +244,48 @@ class DohSettingsViewModel(
     }
 
     fun test() {
-        if (_uiState.value.pausedForProxy) return
+        if (!_uiState.value.enabled || doh.pausedForProxy.value) return
         val config = validated() ?: return
-        probe?.cancel()
+        val generation = doh.networkGeneration.value
+        clearCheck()
+        _uiState.update { it.copy(testing = true) }
         probe = viewModelScope.launch {
             settings.save(config)
-            _uiState.update { it.copy(testing = true, testFailure = null, resolution = null) }
-            tester
-                .resolve()
-                .onSuccess { resolution ->
-                    _uiState.update { it.copy(testing = false, resolution = resolution, testFailure = null) }
-                }.onFailure { throwable ->
-                    _uiState.update {
-                        it.copy(
-                            testing = false,
-                            resolution = null,
-                            // The type only. A resolver's own error text can carry the server URL and
-                            // the name being looked up, and a screenshot of this screen is a thing
-                            // people post.
-                            testFailure = throwable::class.simpleName.orEmpty(),
-                            message = throwable.toAccountMessage(),
-                        )
-                    }
+            val result = doh.tester.resolve()
+            ensureActive()
+            val testedAt = clock.nowMillis()
+            result.onSuccess { resolution ->
+                doh.recentCheck = RecentConnectionCheck(config, generation, testedAt, resolution)
+                _uiState.update { it.copy(testing = false, resolution = resolution, testedAtMillis = testedAt) }
+            }.onFailure { throwable ->
+                _uiState.update {
+                    it.copy(
+                        testing = false,
+                        testedAtMillis = testedAt,
+                        // Resolver errors can contain a custom URL. Only show the exception type.
+                        testFailure = throwable::class.simpleName.orEmpty(),
+                        message = throwable.toAccountMessage(),
+                    )
                 }
+            }
         }
     }
 
     fun consumeMessage() = _uiState.update { it.copy(message = null) }
 
+    private fun clearCheck() {
+        probe?.cancel()
+        doh.recentCheck = null
+        _uiState.update { it.copy(testing = false, testFailure = null, resolution = null, testedAtMillis = null) }
+    }
+
+    private fun editConfig(change: (DohSettingsUiState) -> DohSettingsUiState) {
+        clearCheck()
+        _uiState.update(change)
+    }
+
     private fun editList(change: (List<DohServer>) -> List<DohServer>) =
-        _uiState.update { it.copy(servers = change(it.servers), problem = null, testFailure = null, resolution = null) }
+        editConfig { it.copy(servers = change(it.servers), problem = null) }
 
     private fun editDraft(change: (DohServerDraft) -> DohServerDraft) =
         _uiState.update { state -> state.copy(editing = state.editing?.let(change)) }
@@ -264,14 +304,18 @@ class DohSettingsViewModel(
          * and the entry that leads here is what checks. A factory reading it off the container would
          * have to answer that question again, with nothing to say if it came out the other way.
          */
-        fun factory(doh: DohSupport): ViewModelProvider.Factory =
+        fun factory(doh: DohSupport, clock: AppClock): ViewModelProvider.Factory =
             viewModelFactory {
-                initializer { DohSettingsViewModel(doh.settings, doh.tester, doh.capabilities, doh.pausedForProxy) }
+                initializer { DohSettingsViewModel(doh, clock) }
             }
     }
 }
 
 data class DohSettingsUiState(
+    /** Whether this platform's web view can answer the forum's reads — see [DohSupport.webAssist]. */
+    val webAssistAvailable: Boolean = false,
+    val webRecovery: Boolean = false,
+    val webCompat: Boolean = false,
     /**
      * Which controls this platform has anything to do with — see [DohCapabilities]. Fixed for the
      * life of the screen, and part of the state rather than a parameter because it decides which
@@ -288,12 +332,13 @@ data class DohSettingsUiState(
     val servers: List<DohServer> = DefaultDohServers,
     val includeIPv6: Boolean = true,
     val fallbackToSystem: Boolean = false,
+    val smartRoute: Boolean = true,
     /** Set when a save was refused, and cleared by the next change to the list. */
     val problem: DohConfigProblem? = null,
     /** The sheet open on one server, or null. */
     val editing: DohServerDraft? = null,
     val testing: Boolean = false,
-    /** What 测试解析 came back with, addresses and all. */
+    val testedAtMillis: Long? = null,
     val resolution: DnsResolution? = null,
     /** The failed lookup's exception type, or null. */
     val testFailure: String? = null,
@@ -320,6 +365,7 @@ internal fun DohSettingsUiState.toConfig() = DohConfig(
     servers = servers,
     includeIPv6 = includeIPv6,
     fallbackToSystem = fallbackToSystem,
+    smartRoute = smartRoute,
 )
 
 /**

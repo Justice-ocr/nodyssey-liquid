@@ -277,6 +277,40 @@ class PostCollectionTest {
 
             assertEquals(listOf(2L), store.observeCollection().first().map { it.postId })
             assertEquals("一", store.observe().first()[1L]?.title)
+
+            store.rememberCollectionPage(emptyList(), offset = 0, endReached = true)
+            assertTrue(store.observeCollection().first().isEmpty())
+        }
+
+    @Test
+    fun `pages take their place ahead of the cached tail until the site confirms the end`() =
+        runTest {
+            val store = store()
+            store.rememberCollection(
+                listOf(
+                    CollectedPostMeta(8, title = "eight"),
+                    CollectedPostMeta(2, title = "old title", authorName = "known author"),
+                    CollectedPostMeta(9, title = "nine"),
+                    CollectedPostMeta(6, title = "six"),
+                ),
+            )
+            store.rememberCollectionPage(
+                listOf(CollectedPostMeta(2, title = "new title"), CollectedPostMeta(1, title = "one")),
+                offset = 0,
+                endReached = false,
+            )
+
+            val rows = store.observeCollection().first()
+            assertEquals(listOf(2L, 1L, 8L, 9L, 6L), rows.map { it.postId })
+            assertEquals("new title", rows.first().title)
+            assertEquals("known author", rows.first().authorName)
+
+            store.rememberCollectionPage(listOf(CollectedPostMeta(6)), offset = 2, endReached = false)
+            assertEquals(listOf(2L, 1L, 6L, 8L, 9L), store.observeCollection().first().map { it.postId })
+
+            store.rememberCollectionPage(emptyList(), offset = 3, endReached = true)
+            assertEquals(listOf(2L, 1L, 6L), store.observeCollection().first().map { it.postId })
+            assertEquals("nine", store.observe().first()[9L]?.title)
         }
 
     /** Collection order is the site's own, and the only thing 「收藏顺序」 can mean off disk. */

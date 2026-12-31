@@ -1,5 +1,6 @@
 package io.github.nodyssey.ui.bookmarks
 
+import io.github.nodyssey.data.BookmarksSync
 import io.github.nodyssey.data.CollectedPostMeta
 import io.github.nodyssey.data.CollectedPostMetaStore
 import io.github.nodyssey.data.NoOpPostRepository
@@ -11,8 +12,11 @@ import io.github.nodyssey.data.SpaceComment
 import io.github.nodyssey.data.SpacePage
 import io.github.nodyssey.data.SpacePost
 import io.github.nodyssey.data.UserSpaceRepository
+import io.github.nodyssey.data.session.AccountRequestGate
+import io.github.plaza.core.AppClock
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -21,8 +25,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -32,13 +39,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-/**
- * 收藏's view model, whose whole reason to exist is that it does *not* page.
- *
- * 「全部 12 / 已下载 5」, 全选 and 「全部下载 · 7 篇」 are statements about the whole collection, so the
- * walk to the end of the endpoint is the behaviour under test — along with the bound on it, and the
- * optimistic removal that the screen offers no confirmation for.
- */
 @OptIn(ExperimentalCoroutinesApi::class)
 class BookmarksViewModelTest {
     private val dispatcher = StandardTestDispatcher()
@@ -57,19 +57,42 @@ class BookmarksViewModelTest {
 
     private val known = FakeCollectedPostMetaStore()
 
-    private fun viewModel(offline: OfflineLibrary = FakeOfflineLibrary()) =
-        BookmarksViewModel(space, posts, offline, known)
+    private fun TestScope.synchronizer(
+        offline: OfflineLibrary = FakeOfflineLibrary(),
+        gate: AccountRequestGate = AccountRequestGate(),
+    ) = BookmarksSync(space, known, offline, AppClock { testScheduler.currentTime }, this, gate)
+
+    private fun TestScope.viewModel(offline: OfflineLibrary = FakeOfflineLibrary()) =
+        BookmarksViewModel(synchronizer(offline), posts, offline, known)
 
     @Test
-    fun `the whole collection is loaded, not one page of it`() =
+    fun `the first response replaces the cached preview while older cached bookmarks stay searchable`() =
         runTest(dispatcher) {
-            space.pages = listOf(page(1, 1..3, hasNext = true), page(2, 4..5, hasNext = false))
+            known.rememberCollection((1..30).map { CollectedPostMeta(it.toLong(), title = "cached $it") })
+            val firstPage = CompletableDeferred<Unit>()
+            space.beforePage = { if (it == 1) firstPage.await() }
+            space.pages = listOf(page(1, 31..32, true), page(2, 33..33, false))
             val viewModel = viewModel()
+            runCurrent()
+
+            assertEquals((1L..20L).toList(), viewModel.uiState.value.visible.map { it.postId })
+            firstPage.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(listOf(31L, 32L), viewModel.uiState.value.visible.map { it.postId })
+            assertEquals(listOf(1), space.requested)
+
+            viewModel.setSearching(true)
+            viewModel.setQuery("cached 30")
+            assertEquals(listOf(30L), viewModel.uiState.value.visible.map { it.postId })
+            viewModel.setSearching(false)
+            viewModel.loadMore()
             advanceUntilIdle()
 
-            assertEquals(5, viewModel.uiState.value.entries.size)
             assertEquals(listOf(1, 2), space.requested)
-            assertEquals(false, viewModel.uiState.value.truncated)
+            assertEquals(listOf(31L, 32L, 33L), viewModel.uiState.value.visible.map { it.postId })
+            viewModel.setSearching(true)
+            viewModel.setQuery("cached 30")
+            assertTrue(viewModel.uiState.value.visible.isEmpty())
         }
 
     /**
@@ -116,27 +139,164 @@ class BookmarksViewModelTest {
             assertEquals("原作者", viewModel.uiState.value.entries.single().authorName)
         }
 
-    /** An empty page ends the walk even when the payload claims another — see the loader's comment. */
     @Test
-    fun `an empty page ends the walk regardless of what hasNextPage says`() =
+    fun `an empty page ends pagination even when the site advertises another page`() =
         runTest(dispatcher) {
             space.pages = listOf(page(1, 1..2, hasNext = true), page(2, IntRange.EMPTY, hasNext = true))
             val viewModel = viewModel()
             advanceUntilIdle()
+            viewModel.loadMore()
+            advanceUntilIdle()
+            viewModel.loadMore()
+            advanceUntilIdle()
 
-            assertEquals(2, viewModel.uiState.value.entries.size)
+            assertEquals(listOf(1L, 2L), viewModel.uiState.value.visible.map { it.postId })
+            assertEquals(false, viewModel.uiState.value.hasMore)
             assertEquals(listOf(1, 2), space.requested)
         }
 
     @Test
-    fun `the walk is bounded and says so when the bound bites`() =
+    fun `an in-flight append is shared and a failed append retries the same page`() =
         runTest(dispatcher) {
-            space.pages = (1..BookmarksViewModel.MAX_PAGES + 3).map { page(it, 1..1, hasNext = true) }
+            val secondPage = CompletableDeferred<Unit>()
+            space.pages = listOf(page(1, 1..2, hasNext = true), page(2, 3..4, hasNext = false))
+            val viewModel = viewModel()
+            advanceUntilIdle()
+            space.beforePage = {
+                if (it == 2) {
+                    secondPage.await()
+                    throw SiteException(SiteError.Network)
+                }
+            }
+            viewModel.loadMore()
+            viewModel.loadMore()
+            runCurrent()
+
+            assertTrue(viewModel.uiState.value.isAppending)
+            assertEquals(listOf(1L, 2L), viewModel.uiState.value.visible.map { it.postId })
+            assertEquals(listOf(1, 2), space.requested)
+            secondPage.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(SiteError.Network, viewModel.uiState.value.appendError)
+            assertNull(viewModel.uiState.value.error)
+
+            space.beforePage = {}
+            viewModel.loadMore()
+            advanceUntilIdle()
+            assertEquals(listOf(1, 2, 2), space.requested)
+            assertEquals(listOf(1L, 2L, 3L, 4L), viewModel.uiState.value.visible.map { it.postId })
+            assertNull(viewModel.uiState.value.appendError)
+        }
+
+    @Test
+    fun `returning after sign-in retries the blocked page and keeps earlier rows`() =
+        runTest(dispatcher) {
+            space.pages = listOf(page(1, 1..2, true), page(2, 3..3, false))
+            val viewModel = viewModel()
+            advanceUntilIdle()
+            space.beforePage = { throw SiteException(SiteError.LoginRequired) }
+            viewModel.loadMore()
+            advanceUntilIdle()
+            assertEquals(SiteError.LoginRequired, viewModel.uiState.value.appendError)
+
+            space.beforePage = {}
+            viewModel.refreshIfNeeded()
+            advanceUntilIdle()
+            assertEquals(listOf(1, 2, 2), space.requested)
+            assertEquals(listOf(1L, 2L, 3L), viewModel.uiState.value.visible.map { it.postId })
+        }
+
+    @Test
+    fun `returning from a thread keeps loaded pages while a new visit refreshes page one`() =
+        runTest(dispatcher) {
+            val sync = synchronizer()
+            val offline = FakeOfflineLibrary()
+            space.pages = listOf(page(1, 1..2, true), page(2, 3..4, false))
+            val first = BookmarksViewModel(sync, posts, offline, known)
+            advanceUntilIdle()
+            first.loadMore()
+            advanceUntilIdle()
+            advanceTimeBy(180_000)
+            first.refreshIfNeeded()
+            advanceUntilIdle()
+            assertEquals(listOf(1, 2), space.requested)
+            assertEquals(listOf(1L, 2L, 3L, 4L), first.uiState.value.visible.map { it.postId })
+
+            first.refresh()
+            advanceUntilIdle()
+            space.pages = listOf(page(1, 5..6, true))
+            val reopened = BookmarksViewModel(sync, posts, offline, known)
+            advanceUntilIdle()
+            assertEquals(listOf(5L, 6L), reopened.uiState.value.visible.map { it.postId })
+
+            sync.invalidate()
+            space.pages = listOf(page(1, 3..3, hasNext = false))
+            reopened.refreshIfNeeded()
+            advanceUntilIdle()
+            assertEquals(3L, reopened.uiState.value.visible.single().postId)
+            assertEquals(listOf(1, 2, 1, 1, 1), space.requested)
+        }
+
+    @Test
+    fun `switching accounts cancels the old snapshot and does not carry freshness over`() =
+        runTest(dispatcher) {
+            val gate = AccountRequestGate()
+            val sync = synchronizer(gate = gate)
+            val offline = FakeOfflineLibrary()
+            val secondPage = CompletableDeferred<Unit>()
+            space.beforePage = { if (it == 2) secondPage.await() }
+            space.pages = listOf(page(1, 1..1, true), page(2, 2..2, false))
+            val previous = BookmarksViewModel(sync, posts, offline, known)
+            advanceUntilIdle()
+            previous.loadMore()
+            runCurrent()
+            assertEquals(listOf(1, 2), space.requested)
+
+            gate.pause()
+            known.relist(emptyList())
+            space.pages = listOf(page(1, 3..3, false))
+            gate.resume()
+            secondPage.complete(Unit)
+            val current = BookmarksViewModel(sync, posts, offline, known)
+            advanceUntilIdle()
+
+            assertEquals(listOf(1, 2, 1), space.requested)
+            assertEquals(listOf(3L), current.uiState.value.entries.map { it.postId })
+        }
+
+    @Test
+    fun `an overlapping next page restarts at the new collection head`() =
+        runTest(dispatcher) {
+            space.pages = listOf(page(1, 2..3, true))
             val viewModel = viewModel()
             advanceUntilIdle()
 
-            assertEquals(BookmarksViewModel.MAX_PAGES, space.requested.size)
-            assertTrue(viewModel.uiState.value.truncated)
+            space.pages = listOf(page(1, 1..2, true), page(2, 3..4, false))
+            viewModel.loadMore()
+            advanceUntilIdle()
+            assertEquals(listOf(1, 2, 1), space.requested)
+            assertEquals(listOf(1L, 2L), viewModel.uiState.value.visible.map { it.postId })
+            viewModel.loadMore()
+            advanceUntilIdle()
+            assertEquals(listOf(1L, 2L, 3L, 4L), viewModel.uiState.value.visible.map { it.postId })
+        }
+
+    @Test
+    fun `resuming after a pause detects removal at the page boundary`() =
+        runTest(dispatcher) {
+            space.pages = listOf(page(1, 1..2, true), page(2, 3..4, true), page(3, 5..6, false))
+            val viewModel = viewModel()
+            advanceUntilIdle()
+            viewModel.loadMore()
+            advanceUntilIdle()
+
+            advanceTimeBy(180_000)
+            space.pages = listOf(page(1, 2..3, true), page(2, 4..5, true), page(3, 6..6, false))
+            viewModel.loadMore()
+            advanceUntilIdle()
+
+            assertEquals(listOf(1, 2, 2, 1), space.requested)
+            assertEquals(listOf(2L, 3L), viewModel.uiState.value.visible.map { it.postId })
         }
 
     @Test
@@ -159,22 +319,20 @@ class BookmarksViewModelTest {
     @Test
     fun `a failed load keeps the stored list on screen and says it is stale`() =
         runTest(dispatcher) {
-            known.rememberCollection(
-                listOf(
-                    CollectedPostMeta(postId = 1, title = "上次同步到的一篇"),
-                    CollectedPostMeta(postId = 2, title = "还有一篇"),
-                ),
-            )
+            known.rememberCollection((1L..25L).map { CollectedPostMeta(postId = it, title = "cached $it") })
             space.failure = SiteException(SiteError.Network)
             val viewModel = viewModel()
             advanceUntilIdle()
 
             val state = viewModel.uiState.value
-            assertEquals(listOf(1L, 2L), state.entries.map { it.postId })
+            assertEquals((1L..20L).toList(), state.visible.map { it.postId })
             assertEquals(SiteError.Network, state.error)
             assertTrue(state.isStale)
-            // The full-screen error is for a device that has nothing, and this one has two.
-            assertEquals(false, state.isLoading)
+            assertTrue(state.canAutoLoadMore)
+            viewModel.loadMore()
+            advanceUntilIdle()
+            assertEquals((1L..25L).toList(), viewModel.uiState.value.visible.map { it.postId })
+            assertEquals(false, viewModel.uiState.value.canAutoLoadMore)
         }
 
     @Test
@@ -393,10 +551,12 @@ class BookmarksViewModelTest {
         var pages: List<SpacePage<SpacePost>> = emptyList()
         var failure: Throwable? = null
         val requested = mutableListOf<Int>()
+        var beforePage: suspend (Int) -> Unit = {}
 
         override suspend fun collections(page: Int): SpacePage<SpacePost> {
             failure?.let { throw it }
             requested += page
+            beforePage(page)
             return pages.getOrElse(page - 1) { SpacePage(emptyList(), page, false) }
         }
 
@@ -435,6 +595,15 @@ class BookmarksViewModelTest {
         override suspend fun rememberCollection(metas: List<CollectedPostMeta>) {
             remember(metas)
             listed.value = metas.map { it.postId }
+        }
+
+        override suspend fun rememberCollectionPage(metas: List<CollectedPostMeta>, offset: Int, endReached: Boolean) {
+            remember(metas)
+            val ids = metas.map { it.postId }
+            listed.update { order ->
+                val prefix = order.take(offset) + ids
+                if (endReached) prefix else prefix + order.drop(offset).filterNot { it in ids }
+            }
         }
 
         override suspend fun forget(postIds: Collection<Long>) {

@@ -3,27 +3,24 @@ package io.github.nodyssey.ui.bookmarks
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FabPosition
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -40,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -53,23 +51,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.OfflineFailure
 import io.github.nodyssey.data.OfflineSettings
 import io.github.nodyssey.data.OfflineState
 import io.github.nodyssey.data.OfflineUsage
 import io.github.nodyssey.ui.account.formatBytes
+import io.github.nodyssey.ui.common.FabOverlayBottomClearance
+import io.github.nodyssey.ui.common.ReportOverlayBottomClearance
 import io.github.nodyssey.ui.common.SiteErrorState
-import io.github.nodyssey.ui.common.describedAsLoading
 import io.github.nodyssey.ui.common.shortMessage
 import io.github.nodyssey.ui.common.siteErrorRecovery
 import io.github.nodyssey.ui.common.snackbarDuration
+import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.resources.Res
-import io.github.nodyssey.ui.resources.action_back
 import io.github.nodyssey.ui.resources.action_close
 import io.github.nodyssey.ui.resources.action_sort
-import io.github.nodyssey.ui.resources.bookmarks_count
 import io.github.nodyssey.ui.resources.bookmarks_download_all
 import io.github.nodyssey.ui.resources.bookmarks_empty_body
 import io.github.nodyssey.ui.resources.bookmarks_empty_filter_body
@@ -78,6 +77,7 @@ import io.github.nodyssey.ui.resources.bookmarks_empty_search_body
 import io.github.nodyssey.ui.resources.bookmarks_empty_search_title
 import io.github.nodyssey.ui.resources.bookmarks_empty_title
 import io.github.nodyssey.ui.resources.bookmarks_exit_selection
+import io.github.nodyssey.ui.resources.bookmarks_load_more
 import io.github.nodyssey.ui.resources.bookmarks_remove_failed
 import io.github.nodyssey.ui.resources.bookmarks_removed
 import io.github.nodyssey.ui.resources.bookmarks_search
@@ -90,22 +90,32 @@ import io.github.nodyssey.ui.resources.bookmarks_selected
 import io.github.nodyssey.ui.resources.bookmarks_sort_pending
 import io.github.nodyssey.ui.resources.bookmarks_sort_replies
 import io.github.nodyssey.ui.resources.bookmarks_sort_site
+import io.github.nodyssey.ui.resources.bookmarks_stale
 import io.github.nodyssey.ui.resources.bookmarks_title
-import io.github.nodyssey.ui.resources.bookmarks_truncated
 import io.github.nodyssey.ui.resources.history_undo
 import io.github.nodyssey.ui.resources.offline_manage
 import io.github.nodyssey.ui.resources.offline_status
 import io.github.plaza.core.net.SiteError
+import io.github.plaza.designsys.component.AdaptivePullToRefreshBox
+import io.github.plaza.designsys.component.AdaptiveTopBar
+import io.github.plaza.designsys.component.AppendSpinner
+import io.github.plaza.designsys.component.GlassAction
+import io.github.plaza.designsys.component.GlassDropdownMenu
+import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
 import io.github.plaza.designsys.component.OneHandAppBarState
-import io.github.plaza.designsys.component.OneHandTopAppBar
 import io.github.plaza.designsys.component.PlazaBackHandler
 import io.github.plaza.designsys.component.PlazaExtendedFab
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSnackbarHost
+import io.github.plaza.designsys.component.ReadableTopBar
 import io.github.plaza.designsys.component.StatusView
+import io.github.plaza.designsys.component.TopBarAction
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
+import io.github.plaza.designsys.component.rememberPlatformHaptics
+import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Sizes
@@ -113,6 +123,7 @@ import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.StatusShapes
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
 import io.github.plaza.designsys.theme.readableWidth
+import kotlinx.coroutines.flow.first
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -122,20 +133,24 @@ fun BookmarksRoute(
     onBack: () -> Unit,
     onPostClick: (Long) -> Unit,
     onOpenBrowser: (String) -> Unit,
+    webPageUrl: String,
     onSignIn: () -> Unit,
     /** Clears a Cloudflare challenge and returns; 收藏 hits one like any other authenticated list. */
     onVerify: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshIfNeeded() }
     BookmarksScreen(
         state = state,
         onBack = onBack,
         onPostClick = onPostClick,
         onOpenBrowser = onOpenBrowser,
+        webPageUrl = webPageUrl,
         onSignIn = onSignIn,
         onVerify = onVerify,
-        onRetry = viewModel::retry,
+        onRetry = viewModel::refresh,
+        onLoadMore = viewModel::loadMore,
         onFilter = viewModel::setFilter,
         onSort = viewModel::setSort,
         onSearching = viewModel::setSearching,
@@ -180,7 +195,9 @@ fun BookmarksScreen(
     onBack: () -> Unit,
     onPostClick: (Long) -> Unit,
     onOpenBrowser: (String) -> Unit,
+    webPageUrl: String,
     onRetry: () -> Unit,
+    onLoadMore: () -> Unit,
     onSignIn: () -> Unit,
     /** Clears a Cloudflare challenge on the site's own page, then comes back here. */
     onVerify: (String) -> Unit,
@@ -251,7 +268,7 @@ fun BookmarksScreen(
                 snackbarHostState.showSnackbar(
                     message = message,
                     actionLabel = recovery?.label,
-                    duration = snackbarDuration(error),
+                    duration = snackbarDuration(error, hasAction = recovery != null),
                 )
             removeFailure = null
             if (result == SnackbarResult.ActionPerformed) recovery?.onClick?.invoke()
@@ -272,6 +289,8 @@ fun BookmarksScreen(
     // get — and both keep the ordinary 64dp bar. The connection is attached on the same condition,
     // because a bar that is not on screen must not go on eating the list's first 200dp of scroll.
     val oneHanded = !state.inSelection && !state.isSearching
+    val showDownloadAllFab = !state.inSelection && state.offlineAvailable && state.pendingDownloadCount > 0
+    ReportOverlayBottomClearance(if (showDownloadAllFab) FabOverlayBottomClearance else 0.dp)
     Scaffold(
         modifier = modifier.then(if (oneHanded) Modifier.nestedScroll(appBarState.nestedScrollConnection) else Modifier),
         snackbarHost = { PlazaSnackbarHost(snackbarHostState) },
@@ -297,7 +316,7 @@ fun BookmarksScreen(
             }
         },
         floatingActionButton = {
-            if (!state.inSelection && state.offlineAvailable && state.pendingDownloadCount > 0) {
+            if (showDownloadAllFab) {
                 PlazaExtendedFab(
                     text = stringResource(Res.string.bookmarks_download_all, state.pendingDownloadCount),
                     icon = PlazaIcons.DownloadForOffline,
@@ -319,20 +338,36 @@ fun BookmarksScreen(
                     // Not while a selection is up: that mode has its own toolbar and its own bar, and
                     // the strip is about a list the reader is reading rather than one they are acting on.
                     state.error?.takeIf { state.isStale }?.let { error ->
-                        BookmarkStaleBanner(
+                        BookmarkLoadError(
                             error = error,
+                            message = stringResource(Res.string.bookmarks_stale, error.shortMessage()),
                             onRetry = onRetry,
                             onSignIn = onSignIn,
                             onVerify = onVerify,
+                            onOpenBrowser = onOpenBrowser,
+                            webPageUrl = webPageUrl,
+                            modifier = Modifier.padding(horizontal = LayerPageGutter).padding(bottom = Spacing.sm),
                         )
                     }
                 }
-                Box(Modifier.weight(1f)) {
+                val pressHaptics = rememberPlatformHaptics()
+                AdaptivePullToRefreshBox(
+                    isRefreshing = state.isSyncing,
+                    indicator = {},
+                    onRefresh = {
+                        pressHaptics.refreshTriggered()
+                        onRetry()
+                    },
+                    enabled = !state.inSelection && !state.isSyncing && !state.isAppending,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                ) {
                     BookmarkList(
                         state = state,
                         onPostClick = onPostClick,
                         onOpenBrowser = onOpenBrowser,
+                        webPageUrl = webPageUrl,
                         onRetry = onRetry,
+                        onLoadMore = onLoadMore,
                         onStartSelection = { postId ->
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             onStartSelection(postId)
@@ -343,13 +378,6 @@ fun BookmarksScreen(
                         onVerify = onVerify,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    // The whole point of reading the list off disk is that the walk behind it is no
-                    // longer something to wait for — so it gets a hairline at the top of the rows
-                    // instead of the screen. Overlaid rather than laid out, because a strip that
-                    // appears and disappears on every load would shove the list 4dp each way.
-                    if (state.isSyncing && state.entries.isNotEmpty()) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).describedAsLoading())
-                    }
                 }
             }
             if (state.inSelection) {
@@ -363,7 +391,7 @@ fun BookmarksScreen(
                     offlineAvailable = state.offlineAvailable,
                     onDownload = onDownloadSelected,
                     onRemove = removeSelected,
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    modifier = Modifier.align(Alignment.BottomCenter).readableWidth(),
                 )
             }
         }
@@ -387,13 +415,25 @@ private fun BookmarkList(
     onOpenBrowser: (String) -> Unit,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
+    webPageUrl: String,
     onRetry: () -> Unit,
+    onLoadMore: () -> Unit,
     onStartSelection: (Long) -> Unit,
     onToggleSelection: (Long) -> Unit,
     onRowOfflineAction: (BookmarkEntry) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val visible = state.visible
+    val listState = rememberLazyListState()
+    val footerKey = visible.lastOrNull()?.takeIf { state.canAutoLoadMore && !state.inSelection }?.let { "after-${it.postId}" }
+    if (footerKey != null && !state.isSyncing && !state.isAppending && state.appendError == null) {
+        LaunchedEffect(listState, footerKey) {
+            snapshotFlow {
+                listState.canScrollBackward && listState.layoutInfo.visibleItemsInfo.any { it.key == footerKey }
+            }.first { it }
+            onLoadMore()
+        }
+    }
     when {
         state.isLoading -> LoadingState(modifier)
 
@@ -401,9 +441,10 @@ private fun BookmarkList(
             SiteErrorState(
                 error = state.error,
                 onRetry = onRetry,
-                onOpenBrowser = { onOpenBrowser(NodeSeekSite.BASE_URL) },
+                onOpenBrowser = { onOpenBrowser(state.error.webViewUrl(webPageUrl)) },
                 onSignIn = onSignIn,
                 onVerify = onVerify,
+                readablePageUrl = webPageUrl,
                 modifier = modifier,
             )
 
@@ -421,23 +462,15 @@ private fun BookmarkList(
         else ->
             LazyColumn(
                 modifier = modifier.fillMaxSize(),
+                state = listState,
+                flingBehavior = rememberReadingFlingBehavior(),
                 // Room under the last row for whichever thing is floating over it. Both are about
                 // the same height, so one number covers the list in either mode.
                 contentPadding = PaddingValues(start = LayerPageGutter, end = LayerPageGutter, bottom = FLOATING_CLEARANCE),
             ) {
-                if (state.truncated) {
-                    item(key = "truncated") {
-                        Text(
-                            text =
-                            stringResource(Res.string.bookmarks_truncated, BookmarksViewModel.MAX_PAGES),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = Spacing.xs, vertical = Spacing.sm),
-                        )
-                    }
-                }
-                // One white card, spread over the items — see [groupSlice].
-                itemsIndexed(visible, key = { _, entry -> entry.postId }) { index, entry ->
+                // Keep a reader at the top when the fresh first page puts new bookmarks above the cached head.
+                // Further down, anchor to the thread being read.
+                itemsIndexed(visible, key = { index, entry -> if (index == 0) "head" else entry.postId }) { index, entry ->
                     BookmarkRow(
                         entry = entry,
                         offlineAvailable = state.offlineAvailable,
@@ -454,12 +487,144 @@ private fun BookmarkList(
                         modifier = Modifier.animateItem(),
                     )
                 }
+                if (footerKey != null) {
+                    item(key = footerKey) {
+                        when {
+                            state.appendError != null -> BookmarkLoadError(
+                                error = state.appendError,
+                                message = state.appendError.shortMessage(),
+                                onRetry = onLoadMore,
+                                onSignIn = onSignIn,
+                                onVerify = onVerify,
+                                onOpenBrowser = onOpenBrowser,
+                                webPageUrl = webPageUrl,
+                            )
+
+                            state.isAppending -> AppendSpinner()
+
+                            !listState.canScrollBackward -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                TextButton(onClick = onLoadMore, enabled = !state.isSyncing) {
+                                    Text(stringResource(Res.string.bookmarks_load_more))
+                                }
+                            }
+
+                            else -> Spacer(Modifier.height(1.dp))
+                        }
+                    }
+                }
             }
     }
 }
 
 /** 64dp of toolbar plus its 16dp inset, rounded up so the last row clears the FAB too. */
 private val FLOATING_CLEARANCE = 96.dp
+
+internal fun bookmarkSortMenuActions(
+    current: BookmarkSort,
+    labelFor: (BookmarkSort) -> String,
+    onSort: (BookmarkSort) -> Unit,
+): List<GlassMenuAction> =
+    BookmarkSort.entries.map { sort ->
+        GlassMenuAction(
+            label = labelFor(sort),
+            onClick = { onSort(sort) },
+            selected = sort == current,
+        )
+    }
+
+@Composable
+internal fun bookmarksTopBarActions(
+    sort: BookmarkSort,
+    hasEntries: Boolean,
+    offlineAvailable: Boolean,
+    onSearch: () -> Unit,
+    onSort: (BookmarkSort) -> Unit,
+    onEnterSelection: () -> Unit,
+    onManage: () -> Unit,
+): List<TopBarAction> {
+    val searchLabel = stringResource(Res.string.bookmarks_search)
+    val sortLabel = stringResource(Res.string.action_sort)
+    val sortLabels = BookmarkSort.entries.associateWith { stringResource(it.labelRes) }
+    val sortMenu = bookmarkSortMenuActions(sort, sortLabels::getValue, onSort)
+    val selectLabel = stringResource(Res.string.bookmarks_select_action)
+    val manageLabel = stringResource(Res.string.offline_manage)
+    return buildList {
+        add(
+            TopBarAction(
+                glass = GlassAction(
+                    label = searchLabel,
+                    onClick = onSearch,
+                    symbol = "magnifyingglass",
+                ),
+                compose = {
+                    IconButton(onClick = onSearch) {
+                        PlazaIcon(
+                            Icons.Default.Search,
+                            contentDescription = searchLabel,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+            ),
+        )
+        // In the bar with the other two ways of narrowing the list, as 8e has it, rather than
+        // pinned to the end of the chip row, where it cost the chips their last few dp.
+        add(
+            TopBarAction(
+                glass = GlassAction(
+                    label = sortLabel,
+                    onClick = {},
+                    symbol = "arrow.up.arrow.down",
+                    menu = sortMenu,
+                ),
+                compose = { SortMenu(sortMenu) },
+            ),
+        )
+        if (hasEntries) {
+            add(
+                TopBarAction(
+                    glass = GlassAction(
+                        label = selectLabel,
+                        onClick = onEnterSelection,
+                        symbol = "checklist",
+                    ),
+                    compose = {
+                        IconButton(onClick = onEnterSelection) {
+                            PlazaIcon(
+                                imageVector = PlazaIcons.Checklist,
+                                contentDescription = selectLabel,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                ),
+            )
+        }
+        if (offlineAvailable) {
+            // Straight to 离线管理 rather than a ⋮ that opens onto a menu of one. The overflow
+            // was there when the board put 排序 in it too; 排序 has its own control beside the
+            // filter chips, so what was left was a tap to reveal a single item.
+            add(
+                TopBarAction(
+                    glass = GlassAction(
+                        label = manageLabel,
+                        onClick = onManage,
+                        symbol = "checkmark.icloud",
+                    ),
+                    compose = {
+                        IconButton(onClick = onManage) {
+                            PlazaIcon(
+                                imageVector = PlazaIcons.CloudDone,
+                                contentDescription = manageLabel,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                ),
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -473,88 +638,46 @@ private fun BookmarksTopBar(
     onEnterSelection: () -> Unit,
     onManage: () -> Unit,
 ) {
-    val back =
-        @Composable {
-            IconButton(onClick = { if (state.isSearching) onSearching(false) else onBack() }) {
-                Icon(
-                    imageVector =
-                    if (state.isSearching) Icons.Default.Close else Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription =
-                    stringResource(if (state.isSearching) Res.string.action_close else Res.string.action_back),
-                )
-            }
-        }
     if (state.isSearching) {
         // A plain bar for as long as the box is open: [OneHandTopAppBar] takes a title string rather
         // than a slot, and a search field belongs in a bar that is not also a pull target.
-        TopAppBar(
-            title = { BookmarkSearchField(query = state.query.orEmpty(), onQuery = onQuery) },
-            navigationIcon = back,
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = LocalPlazaLayers.current.page),
-        )
+        ReadableTopBar { barInsets ->
+            TopAppBar(
+                windowInsets = barInsets,
+                title = { BookmarkSearchField(query = state.query.orEmpty(), onQuery = onQuery) },
+                navigationIcon = {
+                    IconButton(onClick = { onSearching(false) }) {
+                        PlazaIcon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = stringResource(Res.string.action_close),
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = LocalPlazaLayers.current.page),
+            )
+        }
         return
     }
-    OneHandTopAppBar(
+    AdaptiveTopBar(
         title = stringResource(Res.string.bookmarks_title),
         state = appBarState,
-        // 32 篇 · 已离线 N 篇 · 占用 X (board 8e). The offline half used to be a strip of its own
-        // between the chips and the list; as a subtitle it costs no row at all, and these are
-        // standing facts about the screen rather than controls — which is what a subtitle is for.
-        // The offline half waits until something has been downloaded: 「已离线 0 篇 · 占用 0 B」 is a
-        // clause that says nothing and still takes room.
-        subtitle =
-        listOfNotNull(
-            state.entries.size.takeIf { it > 0 }?.let { stringResource(Res.string.bookmarks_count, it) },
-            if (state.offlineAvailable && state.usage.posts > 0) {
-                stringResource(Res.string.offline_status, state.usage.posts, formatBytes(state.usage.totalBytes))
-            } else {
-                null
-            },
-        ).joinToString(SUBTITLE_SEPARATOR).ifEmpty { null },
-        navigationIcon = back,
-        actions = {
-            IconButton(onClick = { onSearching(true) }) {
-                Icon(
-                    Icons.Default.Search,
-                    contentDescription = stringResource(Res.string.bookmarks_search),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            // In the bar with the other two ways of narrowing the list, as 8e has it, rather than
-            // pinned to the end of the chip row, where it cost the chips their last few dp.
-            SortMenu(current = state.sort, onSort = onSort)
-            if (state.entries.isNotEmpty()) {
-                IconButton(onClick = onEnterSelection) {
-                    Icon(
-                        imageVector = PlazaIcons.Checklist,
-                        contentDescription = stringResource(Res.string.bookmarks_select_action),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            if (state.offlineAvailable) {
-                // Straight to 离线管理 rather than a ⋮ that opens onto a menu of one. The overflow
-                // was there when the board put 排序 in it too; 排序 has its own control beside the
-                // filter chips, so what was left was a tap to reveal a single item.
-                IconButton(onClick = onManage) {
-                    Icon(
-                        imageVector = PlazaIcons.CloudDone,
-                        contentDescription = stringResource(Res.string.offline_manage),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+        onBack = onBack,
+        subtitle = state.usage.takeIf { state.offlineAvailable && it.posts > 0 }?.let {
+            stringResource(Res.string.offline_status, it.posts, formatBytes(it.totalBytes))
         },
+        actions = bookmarksTopBarActions(
+            sort = state.sort,
+            hasEntries = state.entries.isNotEmpty(),
+            offlineAvailable = state.offlineAvailable,
+            onSearch = { onSearching(true) },
+            onSort = onSort,
+            onEnterSelection = onEnterSelection,
+            onManage = onManage,
+        ),
     )
 }
 
-/**
- * 搜索, over the list already in memory.
- *
- * In the bar rather than as its own screen because there is nothing to fetch: the whole collection
- * is loaded, so the results are the list narrowing under the box as it is typed, and pushing that
- * onto a second destination would put a navigation step in front of an instant answer.
- */
+/** Searches the titles and authors of the bookmarks cached on this device. */
 @Composable
 private fun BookmarkSearchField(
     query: String,
@@ -572,7 +695,7 @@ private fun BookmarkSearchField(
         trailingIcon = {
             if (query.isNotEmpty()) {
                 IconButton(onClick = { onQuery("") }) {
-                    Icon(
+                    PlazaIcon(
                         Icons.Default.Close,
                         contentDescription = stringResource(Res.string.bookmarks_search_clear),
                     )
@@ -593,31 +716,17 @@ private fun BookmarkSearchField(
 
 /** ⇅ — three orderings of a list that is entirely in memory. See [BookmarkSort]. */
 @Composable
-private fun SortMenu(
-    current: BookmarkSort,
-    onSort: (BookmarkSort) -> Unit,
-) {
+private fun SortMenu(menu: List<GlassMenuAction>) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }, modifier = Modifier.size(Sizes.minTouchTarget)) {
-            Icon(
+            PlazaIcon(
                 imageVector = PlazaIcons.Sort,
                 contentDescription = stringResource(Res.string.action_sort),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            BookmarkSort.entries.forEach { sort ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(sort.labelRes)) },
-                    leadingIcon = { RadioButton(selected = sort == current, onClick = null) },
-                    onClick = {
-                        expanded = false
-                        onSort(sort)
-                    },
-                )
-            }
-        }
+        GlassDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, actions = menu)
     }
 }
 
@@ -629,49 +738,50 @@ private fun SelectionTopBar(
     onClose: () -> Unit,
     onSelectAll: () -> Unit,
 ) {
-    TopAppBar(
-        title = {
-            Text(
-                text = stringResource(Res.string.bookmarks_selected, count),
-                style =
-                MaterialTheme.typography.titleLarge.copy(
-                    fontWeight = FontWeight.ExtraBold,
-                    fontFeatureSettings = TABULAR_FIGURES,
-                ),
-            )
-        },
-        navigationIcon = {
-            IconButton(onClick = onClose) {
-                Icon(
-                    Icons.Default.Close,
-                    contentDescription = stringResource(Res.string.bookmarks_exit_selection),
-                )
-            }
-        },
-        actions = {
-            TextButton(onClick = onSelectAll) {
+    ReadableTopBar { barInsets ->
+        TopAppBar(
+            windowInsets = barInsets,
+            title = {
                 Text(
-                    // The control is one button doing two things, so it says which one it is about
-                    // to do — 全选 on a bar that already says 已选 6 项 out of 6 is a button with no
-                    // visible effect.
-                    text =
-                    stringResource(
-                        if (allSelected) Res.string.bookmarks_select_none else Res.string.bookmarks_select_all,
+                    text = stringResource(Res.string.bookmarks_selected, count),
+                    style =
+                    MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFeatureSettings = TABULAR_FIGURES,
                     ),
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 )
-            }
-        },
-        // Tinted rather than the page the plain bar sits flush with: the mode has to be visible from
-        // the top of the screen, not only from the checkboxes halfway down it.
-        colors =
-        TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-        ),
-    )
+            },
+            navigationIcon = {
+                IconButton(onClick = onClose) {
+                    PlazaIcon(
+                        Icons.Default.Close,
+                        contentDescription = stringResource(Res.string.bookmarks_exit_selection),
+                    )
+                }
+            },
+            actions = {
+                TextButton(onClick = onSelectAll) {
+                    Text(
+                        // The control is one button doing two things, so it says which one it is about
+                        // to do — 全选 on a bar that already says 已选 6 项 out of 6 is a button with no
+                        // visible effect.
+                        text =
+                        stringResource(
+                            if (allSelected) Res.string.bookmarks_select_none else Res.string.bookmarks_select_all,
+                        ),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    )
+                }
+            },
+            // Tinted rather than the page the plain bar sits flush with: the mode has to be visible from
+            // the top of the screen, not only from the checkboxes halfway down it.
+            colors =
+            TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            ),
+        )
+    }
 }
-
-private const val SUBTITLE_SEPARATOR = " · "
 
 private val BookmarkSort.labelRes: StringResource
     get() =
@@ -796,7 +906,9 @@ private fun BookmarksPreviewHost(
             onBack = {},
             onPostClick = {},
             onOpenBrowser = {},
+            webPageUrl = "",
             onRetry = {},
+            onLoadMore = {},
             onSignIn = {},
             onVerify = {},
             onFilter = {},

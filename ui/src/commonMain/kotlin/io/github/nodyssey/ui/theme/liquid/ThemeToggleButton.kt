@@ -22,12 +22,26 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.liquid_switch_dark
 import io.github.nodyssey.ui.resources.liquid_switch_light
+import io.github.plaza.designsys.component.GlassAction
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.theme.LocalPlazaDarkTheme
 import org.jetbrains.compose.resources.stringResource
 
 /** Null disables quick switching, e.g. while e-ink mode forces a light theme. */
 val LocalQuickThemeChange = staticCompositionLocalOf<((Boolean) -> Unit)?> { null }
+
+@Composable
+internal fun liquidThemeGlassAction(): GlassAction {
+    val dark = LocalPlazaDarkTheme.current
+    val change = LocalQuickThemeChange.current
+    val reveal = LocalLiquidReveal.current
+    return GlassAction(
+        label = liquidThemeSwitchLabel(dark),
+        symbol = if (dark) "sun.max" else "moon",
+        enabled = change != null && reveal?.busy != true,
+        onClick = { requestThemeChange(dark, change, reveal, Offset.Unspecified) },
+    )
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -36,7 +50,7 @@ fun ThemeToggleButton() {
     val change = LocalQuickThemeChange.current
     val reveal = LocalLiquidReveal.current
     var bounds by remember { mutableStateOf(Rect.Zero) }
-    val label = stringResource(if (dark) Res.string.liquid_switch_light else Res.string.liquid_switch_dark)
+    val label = liquidThemeSwitchLabel(dark)
     TooltipBox(
         positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
         tooltip = { PlainTooltip { Text(label) } },
@@ -46,11 +60,7 @@ fun ThemeToggleButton() {
             enabled = change != null && reveal?.busy != true,
             modifier = Modifier.onGloballyPositioned { bounds = it.boundsInRoot() },
             onClick = {
-                if (change != null) {
-                    val target = !dark
-                    val source = Offset(bounds.center.x, bounds.bottom)
-                    if (reveal == null) change(target) else reveal.request(target, source) { change(target) }
-                }
+                requestThemeChange(dark, change, reveal, Offset(bounds.center.x, bounds.bottom))
             },
         ) {
             Icon(
@@ -59,4 +69,19 @@ fun ThemeToggleButton() {
             )
         }
     }
+}
+
+@Composable
+private fun liquidThemeSwitchLabel(dark: Boolean): String =
+    stringResource(if (dark) Res.string.liquid_switch_light else Res.string.liquid_switch_dark)
+
+private fun requestThemeChange(
+    dark: Boolean,
+    change: ((Boolean) -> Unit)?,
+    reveal: LiquidRevealController?,
+    source: Offset,
+) {
+    if (change == null) return
+    val target = !dark
+    if (reveal == null) change(target) else reveal.request(target, source) { change(target) }
 }

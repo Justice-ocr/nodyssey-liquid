@@ -1,12 +1,8 @@
 package io.github.nodyssey.ui.viewer
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,49 +14,74 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Icon
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarData
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import coil3.ImageLoader
+import coil3.PlatformContext
 import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
-import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.size.Size
+import com.github.panpf.zoomimage.CoilZoomAsyncImage
+import com.github.panpf.zoomimage.CoilZoomState
+import com.github.panpf.zoomimage.compose.coil.CoilComposeSubsamplingImageGenerator
+import com.github.panpf.zoomimage.rememberCoilZoomState
+import com.github.panpf.zoomimage.subsampling.SubsamplingImageGenerateResult
+import com.github.panpf.zoomimage.zoom.Edge
+import com.github.panpf.zoomimage.zoom.ReadMode
 import io.github.nodyssey.ui.common.rememberShareText
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_close
 import io.github.nodyssey.ui.resources.action_load_anyway
+import io.github.nodyssey.ui.resources.action_more
 import io.github.nodyssey.ui.resources.action_open_in_browser
 import io.github.nodyssey.ui.resources.action_retry
 import io.github.nodyssey.ui.resources.action_share
@@ -69,31 +90,32 @@ import io.github.nodyssey.ui.resources.viewer_gesture_hint
 import io.github.nodyssey.ui.resources.viewer_load_failed
 import io.github.nodyssey.ui.resources.viewer_page
 import io.github.nodyssey.ui.resources.viewer_save
-import io.github.nodyssey.ui.resources.viewer_save_failed
-import io.github.nodyssey.ui.resources.viewer_save_no_permission
-import io.github.nodyssey.ui.resources.viewer_save_unsupported
-import io.github.nodyssey.ui.resources.viewer_saved
+import io.github.nodyssey.ui.resources.viewer_zoom_hint
+import io.github.nodyssey.ui.sticker.ImageActionRequest
+import io.github.nodyssey.ui.sticker.ImageActionsSheet
+import io.github.nodyssey.ui.sticker.rememberImageActionsState
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
+import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.imageLoadFailureText
 import io.github.plaza.designsys.image.ImageLoadFailure
 import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.image.allowMeteredImage
 import io.github.plaza.designsys.image.diagnoseImageFailure
+import io.github.plaza.designsys.image.preferDiskCache
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
 
 /**
- * Full-screen image viewer.
- *
- * Its own screen rather than a dialog: it takes over the window, keeps its own back behaviour, and
- * survives rotation with the page it was on. The background is #0E0E11 rather than pure black — against
- * an OLED's true black a dark screenshot has no visible edge, and the gesture surface stops being legible.
- *
- * Three gestures, in the order they are checked: pinch to zoom, double-tap to toggle 2.5×, and — only
- * while unzoomed — a vertical drag in either direction to dismiss. Paging is disabled while zoomed, or a pan across a
- * magnified screenshot would flick to the next image instead.
+ * Full-screen image viewer with pinch and double-tap zoom. Tall screenshots open at reading width,
+ * with the top of the image in view. Swiping vertically dismisses an image when it fits on screen.
  */
 @Composable
 fun ImageViewerScreen(
@@ -102,7 +124,9 @@ fun ImageViewerScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenBrowser: (String) -> Unit = {},
-    saveOutcome: SaveOutcome? = null,
+    savingUrls: Set<String> = emptySet(),
+    saveEvents: List<ImageSaveEvent> = emptyList(),
+    onSaveEventShown: (Long) -> Unit = {},
     onSave: (String) -> Unit = {},
 ) {
     if (urls.isEmpty()) {
@@ -111,73 +135,247 @@ fun ImageViewerScreen(
     }
 
     val shareText = rememberShareText()
+    val haptics = LocalHapticFeedback.current
+    val imageActions = rememberImageActionsState()
     val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, urls.lastIndex)) { urls.size }
-    var zoomed by remember { mutableStateOf(false) }
+    var canDismissByDrag by remember(pagerState.currentPage) { mutableStateOf(true) }
+    val currentUrl = urls[pagerState.currentPage]
 
-    val notice =
-        when (saveOutcome) {
-            null -> null
-            SaveOutcome.SAVED -> stringResource(Res.string.viewer_saved)
-            SaveOutcome.UNSUPPORTED_OS -> stringResource(Res.string.viewer_save_unsupported)
-            SaveOutcome.PERMISSION_DENIED -> stringResource(Res.string.viewer_save_no_permission)
-            SaveOutcome.FAILED -> stringResource(Res.string.viewer_save_failed)
+    val snackbarHostState = remember { SnackbarHostState() }
+    val noticeScope = rememberCoroutineScope()
+    var activeNoticeJob by remember { mutableStateOf<Job?>(null) }
+    var queuedEventId by remember { mutableStateOf<Long?>(null) }
+    val pendingSaveEvent = saveEvents.firstOrNull()
+    val pendingMessage = pendingSaveEvent?.let { stringResource(it.outcome.messageRes()) }
+    val sheetOpen = imageActions.request != null
+    val currentVisuals = snackbarHostState.currentSnackbarData?.visuals
+    val hasInteractiveNotice = currentVisuals?.actionLabel != null
+    val activeFailure = (currentVisuals as? ViewerNoticeVisuals)?.takeIf { it.isError }
+    // If an older write finishes successfully while a newer write's failure is still on screen,
+    // wait for the failure notice to finish instead of overwriting it or dropping the success.
+    val waitingForActiveFailure =
+        activeFailure != null &&
+            pendingSaveEvent != null &&
+            pendingSaveEvent.outcome == SaveOutcome.SAVED &&
+            pendingSaveEvent.requestSequence < activeFailure.requestSequence
+    LaunchedEffect(
+        pendingSaveEvent?.id,
+        pendingMessage,
+        sheetOpen,
+        hasInteractiveNotice,
+        waitingForActiveFailure,
+    ) {
+        val event = pendingSaveEvent ?: return@LaunchedEffect
+        val message = pendingMessage?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
+        // Hold unshown outcomes in ViewModel state while the action sheet, an interactive
+        // snackbar (e.g. "添加到我的表情" with 撤销), or a newer failure notice occupies the viewer,
+        // so a recreation during that wait still delivers the outcome.
+        if (sheetOpen || hasInteractiveNotice || waitingForActiveFailure) return@LaunchedEffect
+        if (queuedEventId == event.id) return@LaunchedEffect
+        // Re-check live state in case a sheet, undo snackbar or newer failure appeared earlier in the same frame.
+        if (imageActions.request != null) return@LaunchedEffect
+        val current = snackbarHostState.currentSnackbarData
+        val liveVisuals = current?.visuals
+        if (liveVisuals?.actionLabel != null) return@LaunchedEffect
+        val liveFailure = (liveVisuals as? ViewerNoticeVisuals)?.takeIf { it.isError }
+        if (liveFailure != null && event.outcome == SaveOutcome.SAVED && event.requestSequence < liveFailure.requestSequence) {
+            return@LaunchedEffect
         }
+        val visuals = ViewerNoticeVisuals(
+            eventId = event.id,
+            requestSequence = event.requestSequence,
+            message = message,
+            isError = event.outcome != SaveOutcome.SAVED,
+            displayDurationMillis = if (event.outcome == SaveOutcome.SAVED) {
+                SAVED_NOTICE_DURATION_MS
+            } else {
+                ERROR_NOTICE_DURATION_MS
+            },
+        )
+        // Only hand the visuals to SnackbarHost here; actual consumption happens in ViewerNoticeHost
+        // once this notice becomes the visible currentSnackbarData so recreation while queued
+        // still preserves the unshown save outcome.
+        queuedEventId = event.id
+        activeNoticeJob?.cancel()
+        if (current != null && liveVisuals?.actionLabel == null) {
+            current.dismiss()
+        }
+        activeNoticeJob = noticeScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            snackbarHostState.showSnackbar(visuals)
+        }
+    }
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(VIEWER_BACKGROUND),
+            .background(VIEWER_BACKGROUND)
+            .systemBarsPadding(),
     ) {
-        HorizontalPager(
-            state = pagerState,
-            userScrollEnabled = !zoomed,
-            modifier = Modifier.fillMaxSize(),
-        ) { page ->
-            ZoomableImage(
-                url = urls[page],
-                onDismiss = onClose,
-                onZoomChange = { isZoomed -> if (page == pagerState.currentPage) zoomed = isZoomed },
+        ViewerTopBar(
+            page = pagerState.currentPage + 1,
+            total = urls.size,
+            saving = currentUrl in savingUrls,
+            onClose = onClose,
+            onSave = { onSave(currentUrl) },
+            onShare = { shareText(currentUrl, null) },
+            onOpenBrowser = { onOpenBrowser(currentUrl) },
+            onMore = { imageActions.open(ImageActionRequest(url = currentUrl, author = null, floor = null)) },
+        )
+
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            // ZoomImage consumes pans within the image and leaves outward swipes at either edge to the pager.
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize(),
+                pageSpacing = Spacing.lg,
+            ) { page ->
+                key(urls[page]) {
+                    ZoomableImage(
+                        url = urls[page],
+                        isCurrentPage = page == pagerState.currentPage,
+                        zoomState = rememberViewerZoomState(),
+                        onDismiss = onClose,
+                        onLongPress = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            imageActions.open(ImageActionRequest(url = urls[page], author = null, floor = null))
+                        },
+                        onCanDismissByDragChanged = { canDismissByDrag = it },
+                    )
+                }
+            }
+            ViewerNoticeHost(
+                hostState = snackbarHostState,
+                paused = imageActions.request != null,
+                onNoticeShown = onSaveEventShown,
+                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .systemBarsPadding()
-                .align(Alignment.TopCenter),
-        ) {
-            ViewerTopBar(
-                page = pagerState.currentPage + 1,
-                total = urls.size,
-                onClose = onClose,
-                onSave = { onSave(urls[pagerState.currentPage]) },
-                // Shares the address rather than the bytes: NodeSeek attachments are hosted URLs,
-                // and a link stays a link for the person receiving it.
-                onShare = { shareText(urls[pagerState.currentPage], null) },
-                onOpenBrowser = { onOpenBrowser(urls[pagerState.currentPage]) },
-            )
-        }
-
-        // Board 8g: the page dots and one line on how to leave. 保存 and 分享 moved up into the bar
-        // beside 用浏览器打开 — three icons in the corner are out of the image's way, where two
-        // 48dp pills across the bottom sat on top of the lower third of every picture. A save's
-        // outcome takes the hint's place for as long as it is the news.
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .systemBarsPadding()
                 .padding(start = Spacing.xl, end = Spacing.xl, bottom = Spacing.xxl),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (urls.size > 1) PageDots(count = urls.size, current = pagerState.currentPage)
+            val hint = if (canDismissByDrag) Res.string.viewer_gesture_hint else Res.string.viewer_zoom_hint
             Text(
-                text = notice ?: stringResource(Res.string.viewer_gesture_hint),
+                text = stringResource(hint),
                 style = MaterialTheme.typography.labelMedium,
                 color = VIEWER_SECONDARY_CONTENT,
                 textAlign = TextAlign.Center,
             )
+        }
+    }
+
+    ImageActionsSheet(
+        state = imageActions,
+        snackbarHostState = snackbarHostState,
+        onSave = onSave,
+        savingUrls = savingUrls,
+        onShare = { url -> shareText(url, null) },
+        onOpenBrowser = onOpenBrowser,
+    )
+}
+
+private data class ViewerNoticeVisuals(
+    val eventId: Long,
+    val requestSequence: Long,
+    override val message: String,
+    val isError: Boolean,
+    val displayDurationMillis: Long,
+    override val actionLabel: String? = null,
+    override val withDismissAction: Boolean = false,
+    override val duration: SnackbarDuration = SnackbarDuration.Indefinite,
+) : SnackbarVisuals
+
+@Composable
+private fun ViewerNoticeHost(
+    hostState: SnackbarHostState,
+    paused: Boolean,
+    onNoticeShown: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val currentData = hostState.currentSnackbarData
+    val accessibilityManager = LocalAccessibilityManager.current
+    val latestOnNoticeShown by rememberUpdatedState(onNoticeShown)
+    // SnackbarHost's shortest built-in timeout is 4s (SnackbarDuration.Short), which leaves a
+    // simple save confirmation lingering over the picture. ViewerNoticeVisuals uses Indefinite so
+    // this effect dismisses it after its shorter duration while still honouring AccessibilityManager;
+    // pause the countdown while the action sheet covers the bottom edge so an already-shown notice
+    // cannot expire unseen behind the modal. Remove once Material exposes a configurable timeout.
+    LaunchedEffect(currentData, paused) {
+        if (paused) return@LaunchedEffect
+        val visuals = currentData?.visuals as? ViewerNoticeVisuals ?: return@LaunchedEffect
+        latestOnNoticeShown(visuals.eventId)
+        val timeout = accessibilityManager?.calculateRecommendedTimeoutMillis(
+            originalTimeoutMillis = visuals.displayDurationMillis,
+            containsIcons = true,
+            containsText = true,
+            containsControls = visuals.actionLabel != null,
+        ) ?: visuals.displayDurationMillis
+        delay(timeout)
+        currentData.dismiss()
+    }
+    SnackbarHost(
+        hostState = hostState,
+        modifier = modifier,
+    ) { data ->
+        ViewerNoticePill(data)
+    }
+}
+
+/**
+ * Compact dark pill tailored for the near-black lightbox so notices stay legible in both light and
+ * dark app themes instead of inheriting a light full-width snackbar slab over the picture.
+ */
+@Composable
+private fun ViewerNoticePill(data: SnackbarData) {
+    val noticeVisuals = data.visuals as? ViewerNoticeVisuals
+    val actionLabel = data.visuals.actionLabel
+    Surface(
+        color = VIEWER_NOTICE_CONTAINER,
+        contentColor = VIEWER_CONTENT,
+        shape = MaterialTheme.shapes.extraLarge,
+        border = BorderStroke(1.dp, VIEWER_NOTICE_BORDER),
+        shadowElevation = 6.dp,
+        modifier = Modifier
+            .padding(horizontal = Spacing.xl, vertical = Spacing.md)
+            .widthIn(max = 360.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                start = Spacing.lg,
+                end = if (actionLabel != null) Spacing.sm else Spacing.lg,
+                top = if (actionLabel != null) 4.dp else 10.dp,
+                bottom = if (actionLabel != null) 4.dp else 10.dp,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            if (noticeVisuals != null) {
+                PlazaIcon(
+                    imageVector = if (noticeVisuals.isError) Icons.Default.Warning else Icons.Default.CheckCircle,
+                    contentDescription = null,
+                    tint = if (noticeVisuals.isError) VIEWER_WARNING else VIEWER_SUCCESS,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Text(
+                text = data.visuals.message,
+                style = MaterialTheme.typography.labelLarge,
+                color = VIEWER_CONTENT,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (actionLabel != null) {
+                TextButton(
+                    onClick = data::performAction,
+                    colors = ButtonDefaults.textButtonColors(contentColor = VIEWER_NOTICE_ACTION),
+                ) {
+                    Text(actionLabel, style = MaterialTheme.typography.labelLarge)
+                }
+            }
         }
     }
 }
@@ -186,11 +384,14 @@ fun ImageViewerScreen(
 private fun ViewerTopBar(
     page: Int,
     total: Int,
+    saving: Boolean,
     onClose: () -> Unit,
     onSave: () -> Unit,
     onShare: () -> Unit,
     onOpenBrowser: () -> Unit,
+    onMore: () -> Unit,
 ) {
+    val saveLabel = stringResource(Res.string.viewer_save)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -199,7 +400,7 @@ private fun ViewerTopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onClose) {
-            Icon(
+            PlazaIcon(
                 Icons.Default.Close,
                 contentDescription = stringResource(Res.string.action_close),
                 tint = VIEWER_CONTENT,
@@ -215,16 +416,35 @@ private fun ViewerTopBar(
             color = VIEWER_CONTENT,
             modifier = Modifier.weight(1f),
         )
-        IconButton(onClick = onSave) {
-            Icon(PlazaIcons.Download, contentDescription = stringResource(Res.string.viewer_save), tint = VIEWER_CONTENT)
+        IconButton(
+            onClick = onSave,
+            enabled = !saving,
+            modifier = Modifier.semantics { contentDescription = saveLabel },
+        ) {
+            if (saving) {
+                PlazaSpinner(
+                    size = 18.dp,
+                    strokeWidth = 2.dp,
+                    color = VIEWER_CONTENT,
+                )
+            } else {
+                PlazaIcon(PlazaIcons.Download, contentDescription = null, tint = VIEWER_CONTENT)
+            }
         }
         IconButton(onClick = onShare) {
-            Icon(Icons.Default.Share, contentDescription = stringResource(Res.string.action_share), tint = VIEWER_CONTENT)
+            PlazaIcon(Icons.Default.Share, contentDescription = stringResource(Res.string.action_share), tint = VIEWER_CONTENT)
         }
         IconButton(onClick = onOpenBrowser) {
-            Icon(
+            PlazaIcon(
                 PlazaIcons.OpenInNew,
                 contentDescription = stringResource(Res.string.action_open_in_browser),
+                tint = VIEWER_CONTENT,
+            )
+        }
+        IconButton(onClick = onMore) {
+            PlazaIcon(
+                PlazaIcons.MoreHoriz,
+                contentDescription = stringResource(Res.string.action_more),
                 tint = VIEWER_CONTENT,
             )
         }
@@ -253,73 +473,66 @@ private fun PageDots(
     }
 }
 
-/**
- * One page: the image, its gestures, and the failure state that replaces it.
- *
- * A failed load keeps the filename and offers 重试. A blank black screen would leave the user unable to
- * tell a broken link from a slow one, and unable to do anything about either.
- */
 @Composable
-private fun ZoomableImage(
+internal fun rememberViewerZoomState(): CoilZoomState = rememberCoilZoomState(
+    subsamplingImageGenerators = persistentListOf(SampledImagesOnly),
+)
+
+private data object SampledImagesOnly : CoilComposeSubsamplingImageGenerator {
+    override suspend fun generateImage(
+        context: PlatformContext,
+        imageLoader: ImageLoader,
+        result: SuccessResult,
+        painter: Painter,
+    ): SubsamplingImageGenerateResult? =
+        if (result.isSampled) null else SubsamplingImageGenerateResult.Error("Preview uses original pixels")
+}
+
+@Composable
+internal fun ZoomableImage(
     url: String,
+    isCurrentPage: Boolean,
+    zoomState: CoilZoomState,
     onDismiss: () -> Unit,
-    onZoomChange: (Boolean) -> Unit,
+    onCanDismissByDragChanged: (Boolean) -> Unit,
+    onLongPress: () -> Unit = {},
 ) {
-    var scale by remember(url) { mutableFloatStateOf(1f) }
-    var offset by remember(url) { mutableStateOf(Offset.Zero) }
-    var dragY by remember(url) { mutableFloatStateOf(0f) }
-    var retryToken by remember(url) { mutableIntStateOf(0) }
-    // Opening the viewer is already a deliberate act, but a skipped image is skipped here too — the
-    // user has to say so once, and only then does this one image get to use mobile data.
-    var allowMetered by remember(url) { mutableStateOf(false) }
+    var dragY by remember { mutableFloatStateOf(0f) }
+    var retryToken by remember { mutableIntStateOf(0) }
+    var allowMetered by remember { mutableStateOf(false) }
     val context = LocalPlatformContext.current
-    val request =
-        remember(url, allowMetered) {
-            ImageRequest
-                .Builder(context)
-                .data(url)
-                .allowMeteredImage(allowMetered)
-                .build()
-        }
+    val request = remember(context, url, allowMetered, retryToken) {
+        ImageRequest
+            .Builder(context)
+            .data(url)
+            // Keep the overview within Coil's bitmap cap. ZoomImage reads details from the source.
+            .size(Size.ORIGINAL)
+            // Keep the post's preview on screen while ZoomImage loads the original from disk.
+            .placeholderMemoryCacheKey(url)
+            .preferDiskCache(retryToken == 0)
+            .allowMeteredImage(allowMetered)
+            .build()
+    }
+    zoomState.zoomable.setReadMode(VerticalReadMode)
+    val zoom = zoomState.zoomable
+    val canDismissByDrag = zoom.scrollEdge.vertical == Edge.BOTH && zoom.transform.scale.scaleX <= zoom.minScale
+    LaunchedEffect(isCurrentPage, canDismissByDrag) {
+        if (isCurrentPage) onCanDismissByDragChanged(canDismissByDrag)
+    }
+
+    var loadError by remember(request, retryToken) { mutableStateOf<Throwable?>(null) }
     val dismissDragThresholdPx = with(LocalDensity.current) { DISMISS_DRAG_THRESHOLD.toPx() }
-
-    /*
-     * `canPan` is the whole reason this is not `detectTransformGestures`: that detector consumes every
-     * position change once past touch slop, including a one-finger swipe on an unzoomed image, which
-     * is the pager's page-turn. The predicate says a one-finger drag is only ours once the image is
-     * actually zoomed — which is exactly the rule the hand-rolled detector here used to spell out, and
-     * the reason the comment explaining it is now four lines instead of six.
-     */
-    val transform =
-        rememberTransformableState { _, zoomChange, panChange, _ ->
-            scale = (scale * zoomChange).coerceIn(1f, MAX_SCALE)
-            offset = if (scale > 1f) offset + panChange else Offset.Zero
-            onZoomChange(scale > 1f)
-        }
-
-    val animatedScale by animateFloatAsState(
-        targetValue = scale,
-        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-        label = "viewer-scale",
-    )
-
+    val moreLabel = stringResource(Res.string.action_more)
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(url) {
-                detectTapGestures(
-                    onDoubleTap = {
-                        scale = if (scale > 1f) 1f else DOUBLE_TAP_SCALE
-                        offset = Offset.Zero
-                        onZoomChange(scale > 1f)
-                    },
-                )
-            }.transformable(state = transform, canPan = { scale > 1f })
-            .pointerInput(url, scale > 1f) {
-                if (scale > 1f) return@pointerInput
+            .pointerInput(canDismissByDrag, dismissDragThresholdPx, onDismiss) {
+                if (!canDismissByDrag) return@pointerInput
                 detectVerticalDragGestures(
-                    onDragEnd = {
-                        if (abs(dragY) > dismissDragThresholdPx) onDismiss() else dragY = 0f
+                    onDragEnd = release@{
+                        // Keep the released position while the viewer fades out.
+                        if (abs(dragY) > dismissDragThresholdPx) return@release onDismiss()
+                        dragY = 0f
                     },
                     onDragCancel = { dragY = 0f },
                 ) { _, delta -> dragY += delta }
@@ -327,42 +540,33 @@ private fun ZoomableImage(
         contentAlignment = Alignment.Center,
     ) {
         key(retryToken, allowMetered) {
-            val painter = rememberAsyncImagePainter(model = request)
-            val state by painter.state.collectAsState()
-
-            when (state) {
-                is AsyncImagePainter.State.Error -> {
-                    // Not a failure at all when the app declined on purpose — see
-                    // [ImagesDeferredException]. Naming the switch is what helps, and the action
-                    // then has to be one that works: fetching it anyway, not retrying a request the
-                    // app will decline again.
-                    val throwable = (state as AsyncImagePainter.State.Error).result.throwable
-                    val deferred = throwable is ImagesDeferredException
-                    ImageFailure(
-                        url = url,
-                        deferred = deferred,
-                        // A skipped image has a reason already, and it is the sentence above.
-                        failure = if (deferred) null else diagnoseImageFailure(throwable),
-                        onRetry = { if (deferred) allowMetered = true else retryToken++ },
-                    )
-                }
-
-                else ->
-                    Image(
-                        painter = painter,
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = Spacing.sm)
-                            .graphicsLayer(
-                                scaleX = animatedScale,
-                                scaleY = animatedScale,
-                                translationX = offset.x,
-                                translationY = offset.y + dragY,
-                            ),
-                    )
-            }
+            CoilZoomAsyncImage(
+                model = request,
+                contentDescription = null,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { translationY = dragY }
+                    .semantics {
+                        onLongClick(label = moreLabel) {
+                            onLongPress()
+                            true
+                        }
+                    },
+                zoomState = zoomState,
+                onLongPress = { onLongPress() },
+                onState = { state ->
+                    loadError = (state as? AsyncImagePainter.State.Error)?.result?.throwable
+                },
+            )
+        }
+        loadError?.let { error ->
+            val deferred = error is ImagesDeferredException
+            ImageFailure(
+                url = url,
+                deferred = deferred,
+                failure = if (deferred) null else diagnoseImageFailure(error),
+                onRetry = { if (deferred) allowMetered = true else retryToken++ },
+            )
         }
     }
 }
@@ -386,7 +590,7 @@ private fun ImageFailure(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
-            Icon(
+            PlazaIcon(
                 Icons.Default.Warning,
                 contentDescription = null,
                 tint = VIEWER_WARNING,
@@ -443,11 +647,16 @@ private val VIEWER_SECONDARY_CONTENT = Color(0xFFC9C9D2)
 private val VIEWER_INACTIVE_DOT = Color(0xFF5A5A64)
 private val VIEWER_ACTION_CONTAINER = Color(0x1AFFFFFF)
 private val VIEWER_RETRY_CONTAINER = Color(0x24FFFFFF)
+private val VIEWER_NOTICE_CONTAINER = Color(0xEB1F2026)
+private val VIEWER_NOTICE_BORDER = Color(0x2BFFFFFF)
+private val VIEWER_NOTICE_ACTION = Color(0xFFA8C7FA)
+private val VIEWER_SUCCESS = Color(0xFF81C784)
 private val VIEWER_WARNING = Color(0xFFF2B8B5)
 
-private const val DOUBLE_TAP_SCALE = 2.5f
-private const val MAX_SCALE = 5f
+private val VerticalReadMode = ReadMode(sizeType = ReadMode.SIZE_TYPE_VERTICAL)
 private val DISMISS_DRAG_THRESHOLD = 120.dp
+internal const val SAVED_NOTICE_DURATION_MS = 2_000L
+internal const val ERROR_NOTICE_DURATION_MS = 3_500L
 
 @Preview(showBackground = true, widthDp = 360, heightDp = 800, name = "8h 图片查看器")
 @Composable

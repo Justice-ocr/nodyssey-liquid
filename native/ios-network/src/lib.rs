@@ -1,5 +1,6 @@
 //! App-contained DoH + ECH. No listener, root certificate installation, or TLS trust override.
 mod dns;
+mod smart;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use bytes::Bytes;
@@ -57,6 +58,7 @@ struct Settings {
     resolvers: Vec<Resolver>,
     #[serde(default)]
     ipv6: bool,
+    smart: Option<smart::Config>,
 }
 #[derive(Deserialize)]
 struct Input {
@@ -66,6 +68,8 @@ struct Input {
     #[serde(default)]
     body: String,
     settings: Settings,
+    #[serde(default)]
+    probe: bool,
     #[serde(default = "default_body_limit")]
     max_body: usize,
 }
@@ -78,7 +82,22 @@ struct Facts {
     ech: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     ip: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lookup: Option<Lookup>,
 }
+
+// The resolver index is scoped to this request's settings; never export custom URLs.
+#[derive(Clone, Copy, Debug, Serialize)]
+struct Lookup {
+    resolver: Option<usize>,
+    smart: bool,
+    cached: bool,
+    config: bool,
+    millis: Option<u64>,
+}
+
+type Probe = Arc<Mutex<Facts>>;
+
 #[derive(Debug, Serialize)]
 struct Output {
     code: u16,
@@ -107,7 +126,14 @@ struct Resolved {
     addrs: Vec<SocketAddr>,
     tls: Arc<ClientConfig>,
     expires: Instant,
+    lookup: Lookup,
 }
+struct Records {
+    addrs: Vec<SocketAddr>,
+    ech: Option<Vec<u8>>,
+    ttl: u32,
+}
+#[derive(Clone)]
 struct ResolverClient {
     http: reqwest::Client,
     url: String,
@@ -115,8 +141,46 @@ struct ResolverClient {
 #[derive(Clone)]
 struct Connector {
     resolvers: Arc<Vec<ResolverClient>>,
+    smart: Option<Arc<smart::Routes>>,
     cache: Arc<tokio::sync::Mutex<HashMap<String, Resolved>>>,
     ipv6: bool,
+    probe: Option<Probe>,
+}
+
+impl ResolverClient {
+    fn new(resolver: &Resolver) -> Result<Self, BoxError> {
+        let url = reqwest::Url::parse(&resolver.url)
+            .map_err(|_| fail("CONFIG", "invalid_resolver_url"))?;
+        if url.scheme() != "https"
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err(fail("CONFIG", "invalid_resolver_url"));
+        }
+        let mut builder = reqwest::Client::builder()
+            .no_proxy()
+            .https_only(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(10));
+        if !resolver.bootstrap.is_empty() {
+            let port = url.port_or_known_default().unwrap_or(443);
+            let addrs = resolver
+                .bootstrap
+                .iter()
+                .map(|ip| ip.parse().map(|ip| SocketAddr::new(ip, port)))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| fail("CONFIG", "invalid_bootstrap"))?;
+            builder = builder.resolve_to_addrs(url.host_str().unwrap(), &addrs);
+        }
+        let http = builder
+            .build()
+            .map_err(|_| fail("CONFIG", "resolver_client"))?;
+        Ok(Self {
+            http,
+            url: resolver.url.clone(),
+        })
+    }
 }
 
 impl Connector {
@@ -124,44 +188,30 @@ impl Connector {
         if settings.resolvers.is_empty() || settings.resolvers.len() > 8 {
             return Err(fail("CONFIG", "invalid_resolvers"));
         }
-        let mut resolvers = Vec::new();
-        for resolver in &settings.resolvers {
-            let url = reqwest::Url::parse(&resolver.url)
-                .map_err(|_| fail("CONFIG", "invalid_resolver_url"))?;
-            if url.scheme() != "https"
-                || url.host_str().is_none()
-                || !url.username().is_empty()
-                || url.password().is_some()
-            {
-                return Err(fail("CONFIG", "invalid_resolver_url"));
-            }
-            let mut builder = reqwest::Client::builder()
-                .no_proxy()
-                .https_only(true)
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(10));
-            if !resolver.bootstrap.is_empty() {
-                let port = url.port_or_known_default().unwrap_or(443);
-                let addrs = resolver
-                    .bootstrap
-                    .iter()
-                    .map(|ip| ip.parse().map(|ip| SocketAddr::new(ip, port)))
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|_| fail("CONFIG", "invalid_bootstrap"))?;
-                builder = builder.resolve_to_addrs(url.host_str().unwrap(), &addrs);
-            }
-            let http = builder
-                .build()
-                .map_err(|_| fail("CONFIG", "resolver_client"))?;
-            resolvers.push(ResolverClient {
-                http,
-                url: resolver.url.clone(),
-            });
-        }
+        let resolvers = settings
+            .resolvers
+            .iter()
+            .map(ResolverClient::new)
+            .collect::<Result<Vec<_>, _>>()?;
+        let smart = settings
+            .smart
+            .as_ref()
+            .map(|config| {
+                let alternate = ResolverClient::new(&config.alternate)?;
+                Ok::<_, BoxError>(Arc::new(smart::Routes::new(
+                    config,
+                    alternate,
+                    &resolvers[0].url,
+                    settings.ipv6,
+                )))
+            })
+            .transpose()?;
         Ok(Self {
             resolvers: Arc::new(resolvers),
+            smart,
             cache: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             ipv6: settings.ipv6,
+            probe: None,
         })
     }
 
@@ -209,6 +259,53 @@ impl Connector {
         Err(fail("DNS", "alias_limit"))
     }
 
+    async fn records(
+        &self,
+        resolver: &ResolverClient,
+        host: &str,
+        port: u16,
+    ) -> Result<Records, BoxError> {
+        let a = self.query(resolver, host, 1);
+        let https = self.query(resolver, host, 65);
+        let aaaa = async {
+            if self.ipv6 {
+                self.query(resolver, host, 28).await
+            } else {
+                Ok(dns::Answer::default())
+            }
+        };
+        let (a, aaaa, https) = tokio::join!(a, aaaa, https);
+        // Keep each provider's IPs and ECH config together. A failed HTTPS lookup is observable,
+        // never silently replaced by another provider's unencrypted answer.
+        let https = https?;
+        let mut ips = Vec::new();
+        let mut ttl = https.ttl;
+        for result in [a, aaaa].into_iter().flatten() {
+            ips.extend(result.ips);
+            if result.ttl > 0 {
+                ttl = ttl.min(result.ttl);
+            }
+        }
+        ips.dedup();
+        if ips.is_empty() {
+            return Err(fail("DNS", "no_address"));
+        }
+        Ok(Records {
+            addrs: ips
+                .into_iter()
+                .map(|ip| SocketAddr::new(ip, port))
+                .collect(),
+            ech: https.ech,
+            ttl,
+        })
+    }
+
+    fn observed(&self, lookup: Lookup) {
+        if let Some(probe) = &self.probe {
+            probe.lock().unwrap().lookup = Some(lookup);
+        }
+    }
+
     async fn resolve(&self, host: &str, port: u16) -> Result<Resolved, BoxError> {
         let key = format!("{host}:{port}");
         if let Some(cached) = self
@@ -219,50 +316,36 @@ impl Connector {
             .filter(|e| e.expires > Instant::now())
             .cloned()
         {
+            self.observed(Lookup {
+                cached: true,
+                millis: None,
+                ..cached.lookup
+            });
             return Ok(cached);
         }
         let mut last = fail("DNS", "no_address");
-        for resolver in self.resolvers.iter() {
-            let a = self.query(resolver, host, 1);
-            let https = self.query(resolver, host, 65);
-            let aaaa = async {
-                if self.ipv6 {
-                    self.query(resolver, host, 28).await
-                } else {
-                    Ok(dns::Answer::default())
-                }
-            };
-            let (a, aaaa, https) = tokio::join!(a, aaaa, https);
-            // Keep each provider's IPs and ECH config together. A failed HTTPS lookup is observable,
-            // never silently replaced by another provider's unencrypted answer.
-            let https = match https {
-                Ok(v) => v,
+        let started = Instant::now();
+        for (index, resolver) in self.resolvers.iter().enumerate() {
+            let records = match self.records(resolver, host, port).await {
+                Ok(records) => records,
                 Err(e) => {
                     last = e;
                     continue;
                 }
             };
-            let mut ips = Vec::new();
-            let mut ttl = https.ttl;
-            for result in [a, aaaa].into_iter().flatten() {
-                ips.extend(result.ips);
-                if result.ttl > 0 {
-                    ttl = ttl.min(result.ttl);
-                }
-            }
-            ips.dedup();
-            if ips.is_empty() {
-                last = fail("DNS", "no_address");
-                continue;
-            }
-            let tls = tls_config(https.ech)?;
+            let lookup = Lookup {
+                resolver: Some(index),
+                smart: false,
+                cached: false,
+                config: records.ech.is_some(),
+                millis: Some(started.elapsed().as_millis() as u64),
+            };
+            self.observed(lookup);
             let resolved = Resolved {
-                addrs: ips
-                    .into_iter()
-                    .map(|ip| SocketAddr::new(ip, port))
-                    .collect(),
-                tls,
-                expires: Instant::now() + Duration::from_secs(ttl.clamp(1, 3600) as u64),
+                lookup,
+                addrs: records.addrs,
+                tls: tls_config(records.ech)?,
+                expires: Instant::now() + Duration::from_secs(records.ttl.clamp(1, 3600) as u64),
             };
             let mut cache = self.cache.lock().await;
             cache.retain(|_, entry| entry.expires > Instant::now());
@@ -281,6 +364,11 @@ impl Connector {
         }
         let host = uri.host().ok_or_else(|| fail("CONFIG", "invalid_host"))?;
         let port = uri.port_u16().unwrap_or(443);
+        if let Some(routes) = &self.smart {
+            if host.eq_ignore_ascii_case(smart::HOST) && port == 443 {
+                return routes.connect(self).await.map(TokioIo::new);
+            }
+        }
         let resolved = self.resolve(host, port).await?;
         let server_name = ServerName::try_from(host.to_string())
             .map_err(|_| fail("TLS", "invalid_server_name"))?;
@@ -293,36 +381,7 @@ impl Connector {
             let server_name = server_name.clone();
             attempts.spawn(async move {
                 tokio::time::sleep(Duration::from_millis(index as u64 * 250)).await;
-                let tcp = tokio::time::timeout(Duration::from_secs(7), TcpStream::connect(addr))
-                    .await
-                    .map_err(|_| fail("TCP", "timeout"))?
-                    .map_err(|_| fail("TCP", "connection_failed"))?;
-                let _ = tcp.set_nodelay(true);
-                let tls = tokio::time::timeout(
-                    Duration::from_secs(10),
-                    connector.connect(server_name, tcp),
-                )
-                .await
-                .map_err(|_| fail("TLS", "timeout"))?
-                .map_err(|e| {
-                    let text = e.to_string().to_ascii_lowercase();
-                    fail(
-                        "TLS",
-                        if text.contains("certificate") {
-                            "certificate_rejected"
-                        } else if text.contains("ech") {
-                            "ech_rejected"
-                        } else {
-                            "handshake_failed"
-                        },
-                    )
-                })?;
-                let facts = Facts {
-                    stage: "HTTP".into(),
-                    ech: format!("{:?}", tls.get_ref().1.ech_status()),
-                    ip: Some(addr.ip().to_string()),
-                };
-                Ok::<_, BoxError>(Stream { tls, facts })
+                handshake(addr, connector, server_name).await
             });
         }
         while let Some(result) = attempts.join_next().await {
@@ -337,6 +396,45 @@ impl Connector {
         }
         Err(last)
     }
+}
+
+fn handshake_error(error: io::Error) -> BoxError {
+    let reason = match error
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<rustls::Error>())
+    {
+        Some(rustls::Error::InvalidCertificate(_) | rustls::Error::NoCertificatesPresented) => {
+            "certificate_rejected"
+        }
+        Some(rustls::Error::PeerIncompatible(
+            rustls::PeerIncompatible::ServerRejectedEncryptedClientHello(_),
+        )) => "ech_rejected",
+        _ => "handshake_failed",
+    };
+    fail("TLS", reason)
+}
+
+async fn handshake(
+    addr: SocketAddr,
+    connector: TlsConnector,
+    server_name: ServerName<'static>,
+) -> Result<Stream, BoxError> {
+    let tcp = tokio::time::timeout(Duration::from_secs(7), TcpStream::connect(addr))
+        .await
+        .map_err(|_| fail("TCP", "timeout"))?
+        .map_err(|_| fail("TCP", "connection_failed"))?;
+    let _ = tcp.set_nodelay(true);
+    let tls = tokio::time::timeout(Duration::from_secs(10), connector.connect(server_name, tcp))
+        .await
+        .map_err(|_| fail("TLS", "timeout"))?
+        .map_err(handshake_error)?;
+    let facts = Facts {
+        stage: "HTTP".into(),
+        ech: format!("{:?}", tls.get_ref().1.ech_status()),
+        ip: Some(addr.ip().to_string()),
+        lookup: None,
+    };
+    Ok::<_, BoxError>(Stream { tls, facts })
 }
 
 fn tls_config(ech: Option<Vec<u8>>) -> Result<Arc<ClientConfig>, BoxError> {
@@ -410,31 +508,52 @@ impl Service<Uri> for Connector {
     }
     fn call(&mut self, uri: Uri) -> Self::Future {
         let this = self.clone();
-        Box::pin(async move { this.connect(uri).await })
+        Box::pin(async move {
+            let stream = this.connect(uri).await?;
+            // HTTP may fail after a successful handshake, before Hyper returns response extensions.
+            if let Some(probe) = &this.probe {
+                let mut facts = probe.lock().unwrap();
+                facts.ech.clone_from(&stream.inner().facts.ech);
+                facts.ip.clone_from(&stream.inner().facts.ip);
+            }
+            Ok(stream)
+        })
     }
 }
 
 type HttpClient = Client<Connector, Full<Bytes>>;
-static CLIENTS: OnceLock<Mutex<Vec<(Settings, HttpClient)>>> = OnceLock::new();
-fn client(settings: &Settings) -> Result<HttpClient, BoxError> {
+static CLIENTS: OnceLock<Mutex<Vec<(Settings, Connector, HttpClient)>>> = OnceLock::new();
+fn client(settings: &Settings, probe: Option<Probe>) -> Result<HttpClient, BoxError> {
     let mut clients = CLIENTS.get_or_init(Default::default).lock().unwrap();
-    if let Some((_, client)) = clients.iter().find(|(s, _)| s == settings) {
-        return Ok(client.clone());
+    let (_, connector, client) = match clients.iter().find(|(s, _, _)| s == settings) {
+        Some(entry) => entry,
+        None => {
+            let connector = Connector::new(settings)?;
+            let client = Client::builder(TokioExecutor::new())
+                .pool_idle_timeout(Duration::from_secs(20))
+                .pool_max_idle_per_host(4)
+                .retry_canceled_requests(false)
+                .build(connector.clone());
+            if clients.len() >= 4 {
+                clients.remove(0);
+            }
+            clients.push((settings.clone(), connector, client));
+            clients.last().unwrap()
+        }
+    };
+    // Keep the live resolver cache and smart route, but never reuse an earlier TLS connection.
+    if probe.is_some() {
+        let mut connector = connector.clone();
+        connector.probe = probe;
+        return Ok(Client::builder(TokioExecutor::new())
+            .pool_max_idle_per_host(0)
+            .retry_canceled_requests(false)
+            .build(connector));
     }
-    let connector = Connector::new(settings)?;
-    let client = Client::builder(TokioExecutor::new())
-        .pool_idle_timeout(Duration::from_secs(20))
-        .pool_max_idle_per_host(4)
-        .retry_canceled_requests(false)
-        .build(connector);
-    if clients.len() >= 4 {
-        clients.remove(0);
-    }
-    clients.push((settings.clone(), client.clone()));
-    Ok(client)
+    Ok(client.clone())
 }
 
-async fn execute(input: Input) -> Result<Output, BoxError> {
+async fn execute(input: Input, probe: Option<Probe>) -> Result<Output, BoxError> {
     let response_limit = input.max_body.min(MAX_BODY);
     let uri: Uri = input
         .url
@@ -469,7 +588,7 @@ async fn execute(input: Input) -> Result<Output, BoxError> {
         .header(header::ACCEPT_ENCODING, "gzip")
         .body(Full::new(Bytes::from(bytes)))
         .map_err(|_| fail("CONFIG", "invalid_headers"))?;
-    let response = client(&input.settings)?
+    let response = client(&input.settings, probe)?
         .request(request)
         .await
         .map_err(|e| {
@@ -494,7 +613,18 @@ async fn execute(input: Input) -> Result<Output, BoxError> {
             stage: "HTTP".into(),
             ech: "Unknown".into(),
             ip: None,
+            lookup: None,
         });
+    if input.probe {
+        facts.stage = "COMPLETE".into();
+        return Ok(Output {
+            code,
+            headers: vec![],
+            body: String::new(),
+            error: None,
+            facts,
+        });
+    }
     let gzip = response
         .headers()
         .get(header::CONTENT_ENCODING)
@@ -587,7 +717,8 @@ pub unsafe extern "C" fn nodyssey_network_start(request_json: *const c_char) -> 
         );
     }
     let handle = runtime().spawn(async move {
-        let output = match tokio::time::timeout(TIMEOUT, execute(input)).await {
+        let probe = input.probe.then(Probe::default);
+        let mut output = match tokio::time::timeout(TIMEOUT, execute(input, probe.clone())).await {
             Ok(Ok(output)) => output,
             error => {
                 let (stage, code) = match error {
@@ -610,10 +741,19 @@ pub unsafe extern "C" fn nodyssey_network_start(request_json: *const c_char) -> 
                         }
                         .into(),
                         ip: None,
+                        lookup: None,
                     },
                 }
             }
         };
+        if let Some(probe) = probe {
+            let facts = probe.lock().unwrap();
+            output.facts.lookup = facts.lookup;
+            if !facts.ech.is_empty() {
+                output.facts.ech.clone_from(&facts.ech);
+                output.facts.ip.clone_from(&facts.ip);
+            }
+        }
         if let Some(job) = jobs().lock().unwrap().get_mut(&id) {
             job.result = serde_json::to_string(&output).ok();
         }
@@ -654,6 +794,68 @@ pub unsafe extern "C" fn nodyssey_network_free(result: *mut c_char) {
 mod tests {
     use super::*;
     #[test]
+    fn only_an_authenticated_ech_rejection_reports_rejected() {
+        let rejection = rustls::Error::PeerIncompatible(
+            rustls::PeerIncompatible::ServerRejectedEncryptedClientHello(None),
+        );
+        assert_eq!(
+            handshake_error(io::Error::other(rejection)).to_string(),
+            "TLS:ech_rejected"
+        );
+        assert_eq!(
+            handshake_error(io::Error::other("unexpected ECH extension")).to_string(),
+            "TLS:handshake_failed"
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_reports_the_live_cached_resolver_even_if_tls_fails() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let input: Input = serde_json::from_value(serde_json::json!({
+            "url": "https://probe.test/", "method": "GET", "headers": [], "probe": true,
+            "settings": { "resolvers": [{"url": "https://127.0.0.1:1/dns-query"}] }
+        }))
+        .unwrap();
+        client(&input.settings, None).unwrap();
+        let cache = CLIENTS
+            .get()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(settings, _, _)| *settings == input.settings)
+            .unwrap()
+            .1
+            .cache
+            .clone();
+        cache.lock().await.insert(
+            "probe.test:443".into(),
+            Resolved {
+                addrs: vec![addr],
+                tls: tls_config(None).unwrap(),
+                expires: Instant::now() + Duration::from_secs(60),
+                lookup: Lookup {
+                    resolver: Some(0),
+                    smart: false,
+                    cached: false,
+                    config: false,
+                    millis: Some(77),
+                },
+            },
+        );
+        let probe = Probe::default();
+        tokio::spawn(async move {
+            drop(listener.accept().await.unwrap());
+        });
+        let failure = execute(input, Some(probe.clone())).await.unwrap_err();
+        assert_eq!(failure.to_string(), "TLS:handshake_failed");
+        let lookup = probe.lock().unwrap().lookup.unwrap();
+        assert!(lookup.cached);
+        assert_eq!((lookup.resolver, lookup.millis), (Some(0), None));
+    }
+
+    #[test]
     fn ech_configuration_cannot_silently_downgrade() {
         assert!(tls_config(Some(vec![0, 1, 0])).is_err());
         assert!(tls_config(None).is_ok());
@@ -667,13 +869,15 @@ mod tests {
                 headers: vec![],
                 body: String::new(),
                 max_body: MAX_BODY,
+                probe: false,
                 settings: Settings {
                     resolvers: vec![],
                     ipv6: false,
+                    smart: None,
                 },
             };
             assert_eq!(
-                execute(input).await.unwrap_err().to_string(),
+                execute(input, None).await.unwrap_err().to_string(),
                 "CONFIG:https_required"
             );
         }

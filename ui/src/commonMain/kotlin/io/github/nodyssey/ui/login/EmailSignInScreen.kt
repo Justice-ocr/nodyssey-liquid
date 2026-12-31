@@ -13,7 +13,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -41,9 +40,13 @@ import io.github.nodyssey.ui.resources.sign_in_submit
 import io.github.nodyssey.ui.resources.sign_in_use_email
 import io.github.nodyssey.ui.resources.sign_in_use_web
 import io.github.plaza.designsys.component.InlineBanner
+import io.github.plaza.designsys.component.PlazaFieldDefaults
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSnackbarHost
+import io.github.plaza.designsys.component.ReadableTopBar
 import io.github.plaza.designsys.theme.Spacing
+import io.github.plaza.designsys.theme.nativeControls
 import io.github.plaza.designsys.theme.paddingWithKeyboard
 import io.github.plaza.designsys.theme.readableWidth
 import org.jetbrains.compose.resources.stringResource
@@ -67,11 +70,17 @@ internal fun EmailSignInScreen(
         modifier = modifier,
         snackbarHost = { PlazaSnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(title = {}, navigationIcon = {
-                IconButton(onClick = onBack, enabled = !state.isSubmitting) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(Res.string.action_back))
-                }
-            })
+            ReadableTopBar { barInsets ->
+                TopAppBar(
+                    windowInsets = barInsets,
+                    title = {},
+                    navigationIcon = {
+                        IconButton(onClick = onBack, enabled = !state.isSubmitting) {
+                            PlazaIcon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(Res.string.action_back))
+                        }
+                    },
+                )
+            }
         },
     ) { padding ->
         Column(
@@ -86,11 +95,23 @@ internal fun EmailSignInScreen(
                 label = { Text(stringResource(Res.string.sign_in_email_label)) },
                 lineLimits = TextFieldLineLimits.SingleLine,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                shape = PlazaFieldDefaults.shape,
+                colors = PlazaFieldDefaults.colors(),
                 modifier = Modifier.fillMaxWidth(),
             )
+            val canSend = state.canRequestEmailCode && resendSeconds == 0
+            val sendLabel =
+                if (resendSeconds > 0) {
+                    stringResource(Res.string.sign_in_email_resend, resendSeconds)
+                } else {
+                    stringResource(Res.string.sign_in_email_send)
+                }
+            if (nativeControls) {
+                TextButton(onClick = onSend, enabled = canSend) { Text(sendLabel) }
+            }
             VerificationBlock(state.verification, turnstile)
-            MediumButton(onClick = onSend, enabled = state.canRequestEmailCode && resendSeconds == 0, modifier = Modifier.fillMaxWidth()) {
-                Text(if (resendSeconds > 0) stringResource(Res.string.sign_in_email_resend, resendSeconds) else stringResource(Res.string.sign_in_email_send))
+            if (!nativeControls) {
+                MediumButton(onClick = onSend, enabled = canSend, modifier = Modifier.fillMaxWidth()) { Text(sendLabel) }
             }
             state.emailCodeSentTo?.takeIf { it == state.email }?.let {
                 Text(stringResource(Res.string.sign_in_email_sent, it), style = MaterialTheme.typography.bodySmall)
@@ -105,6 +126,8 @@ internal fun EmailSignInScreen(
                 lineLimits = TextFieldLineLimits.SingleLine,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                 isError = state.refusal?.reason == SignInRefusal.EmailCode,
+                shape = PlazaFieldDefaults.shape,
+                colors = PlazaFieldDefaults.colors(),
                 modifier = Modifier.fillMaxWidth(),
             )
             if (state.refusal?.reason == SignInRefusal.EmailCode) {

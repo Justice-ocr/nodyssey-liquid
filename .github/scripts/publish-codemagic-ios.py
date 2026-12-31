@@ -75,7 +75,7 @@ def publish(tag, version, build_dir):
             # The Android release workflow deliberately excludes iOS-only test tags.
             gh(
                 "release", "create", tag, "--verify-tag", "--prerelease",
-                "--title", f"Nodyssey {tag}",
+                "--title", f"Nodyssey Air {tag}",
                 "--notes", "iOS 测试版；安装包未签名，需要自行签名后安装。",
             )
     else:
@@ -107,6 +107,11 @@ def publish(tag, version, build_dir):
             encoding="utf-8",
         )
         gh("release", "edit", tag, "--notes-file", str(notes))
+
+    # A repository dispatch uses the existing Contents write permission; it does not require
+    # granting this uploader Actions write. It also runs for GitHub's built-in release token.
+    repository = os.environ["GH_REPO"]
+    gh("api", "--method", "POST", f"repos/{repository}/dispatches", "-f", "event_type=ios-package-published")
 
 
 def main():

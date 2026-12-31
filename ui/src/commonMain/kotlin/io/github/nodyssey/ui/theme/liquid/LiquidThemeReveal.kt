@@ -149,7 +149,8 @@ fun LiquidThemeReveal(
                         if (snapshot == null) {
                             if (latestSound && foreground) sound.feedback(target, latestVolume)
                         } else {
-                            val run = LiquidRun(snapshot, source - rootOrigin)
+                            val origin = if (source == Offset.Unspecified) Offset(viewport.width / 2f, 0f) else source - rootOrigin
+                            val run = LiquidRun(snapshot, origin)
                             controller.run = run
                             if (latestSound) sound.start(target, latestVolume)
                             val start = withFrameNanos { it }

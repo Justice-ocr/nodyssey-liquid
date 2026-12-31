@@ -1,10 +1,8 @@
 /*
  * The performance harness — see the note at `include(":benchmark")` in `settings.gradle.kts`.
  *
- * Two things live here, both driving `:app`'s `minified` build from outside its process:
- * a baseline-profile generator whose output is committed as `app/src/main/baseline-prof.txt`,
- * and a cold-start Macrobenchmark that measures what that profile buys. See README.md in this
- * module for the run commands; nothing here is wired into CI.
+ * The generator records :app's nonMinified build. Startup and scroll benchmarks measure the
+ * minified build with its committed baseline profile. See README.md for the on-device commands.
  */
 plugins {
     alias(libs.plugins.android.test)
@@ -13,7 +11,9 @@ plugins {
 
 android {
     namespace = "io.github.nodyssey.benchmark"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         // Not `:app`'s 26: `BaselineProfileRule` needs API 28+ to capture at all, and an unrooted

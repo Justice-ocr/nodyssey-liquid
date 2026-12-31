@@ -56,7 +56,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
@@ -121,6 +120,7 @@ import io.github.nodyssey.ui.composer.AttachmentTray
 import io.github.nodyssey.ui.composer.HostedImagePickerSheet
 import io.github.nodyssey.ui.composer.NodeSeekEmojiPanel
 import io.github.nodyssey.ui.composer.rememberImagePicker
+import io.github.nodyssey.ui.composer.rememberReplyKeyboardInsetDp
 import io.github.nodyssey.ui.composer.rememberStickerPictures
 import io.github.nodyssey.ui.notifications.previewText
 import io.github.nodyssey.ui.resources.Res
@@ -173,27 +173,39 @@ import io.github.nodyssey.ui.resources.messages_thread_joined_days
 import io.github.nodyssey.ui.resources.notification_time_pair
 import io.github.nodyssey.ui.richtext.PostRichContent
 import io.github.plaza.core.TimeFormat
+import io.github.plaza.core.richtext.InlineNode
+import io.github.plaza.core.richtext.RichNode
+import io.github.plaza.core.richtext.linkifyPlainText
 import io.github.plaza.core.richtext.parseMarkdown
+import io.github.plaza.designsys.component.AdaptiveGlassButton
 import io.github.plaza.designsys.component.BadgeChip
 import io.github.plaza.designsys.component.BadgeTone
 import io.github.plaza.designsys.component.EditorTextField
+import io.github.plaza.designsys.component.GlassAction
+import io.github.plaza.designsys.component.GlassMenuAction
+import io.github.plaza.designsys.component.GlassMenuItems
 import io.github.plaza.designsys.component.LayerCardShape
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
 import io.github.plaza.designsys.component.PlazaBackHandler
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSheetDefaults
 import io.github.plaza.designsys.component.QuotePreview
 import io.github.plaza.designsys.component.UserAvatar
 import io.github.plaza.designsys.component.rememberClipboardCopy
+import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.editor.EditorAction
+import io.github.plaza.designsys.editor.EmojiPanelHandoff
 import io.github.plaza.designsys.editor.InlinePictures
+import io.github.plaza.designsys.editor.KeyboardPanelSlot
 import io.github.plaza.designsys.editor.MarkdownEditorState
 import io.github.plaza.designsys.editor.ToolbarCustomizeSheet
 import io.github.plaza.designsys.editor.dispatch
 import io.github.plaza.designsys.editor.emojiPanelScope
 import io.github.plaza.designsys.editor.icon
 import io.github.plaza.designsys.editor.label
+import io.github.plaza.designsys.editor.rememberEmojiPanelHandoff
 import io.github.plaza.designsys.editor.rememberMarkdownEditorState
 import io.github.plaza.designsys.theme.LocalPlazaExtraColors
 import io.github.plaza.designsys.theme.LocalPlazaLayers
@@ -203,7 +215,7 @@ import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.cardBorder
 import io.github.plaza.designsys.theme.cardBorderStroke
 import io.github.plaza.designsys.theme.cardShadow
-import io.github.plaza.designsys.theme.paddingWithKeyboard
+import io.github.plaza.designsys.theme.readableWidth
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -295,13 +307,17 @@ fun MessageThreadScreen(
     var customizing by rememberSaveable { mutableStateOf(false) }
     var pickingHosted by rememberSaveable { mutableStateOf(false) }
     val editorState = rememberMarkdownEditorState()
+    val handoff = rememberEmojiPanelHandoff(editorState, rememberReplyKeyboardInsetDp())
     Scaffold(
         modifier = modifier,
         topBar = {
             ThreadTopBar(
                 state = state,
                 showBackButton = showBackButton,
-                onBack = onBack,
+                onBack = {
+                    handoff.closePanels()
+                    onBack()
+                },
                 onOpenSpace = onOpenSpace,
                 onOpenBrowser = { onOpenBrowser(webUrl) },
             )
@@ -333,17 +349,19 @@ fun MessageThreadScreen(
                 ScamReminderBanner(
                     state = state,
                     modifier =
-                    Modifier.padding(
-                        top = topClearance + Spacing.xs,
-                        start = THREAD_GUTTER,
-                        end = THREAD_GUTTER,
-                        bottom = Spacing.xs,
-                    ),
+                    Modifier
+                        .readableWidth()
+                        .padding(
+                            top = topClearance + Spacing.xs,
+                            start = THREAD_GUTTER,
+                            end = THREAD_GUTTER,
+                            bottom = Spacing.xs,
+                        ),
                 )
             }
             // fillMaxWidth, or the box is only as wide as whatever is inside it — which for the
             // empty state is one line of text, and centring inside that put it against the left edge.
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            Box(Modifier.weight(1f).fillMaxWidth().readableWidth()) {
                 when {
                     state.isLoading && state.messages.isEmpty() ->
                         LoadingState(Modifier.padding(top = effectiveTopClearance))
@@ -355,8 +373,9 @@ fun MessageThreadScreen(
                                 onRetry = onRetryLoad,
                                 // SiteErrorState picks the recovery per error, which is the whole
                                 // reason it takes all three.
-                                onOpenBrowser = { onVerify(state.error.webViewUrl(NodeSeekSite.BASE_URL)) },
+                                onOpenBrowser = { onOpenBrowser(state.error.webViewUrl(webUrl)) },
                                 onVerify = onVerify,
+                                readablePageUrl = webUrl,
                                 onSignIn = onSignIn,
                             )
                         }
@@ -393,7 +412,8 @@ fun MessageThreadScreen(
             state.syncError?.let { error ->
                 val recovery = siteErrorRecovery(error, onVerify = onVerify, onSignIn = onSignIn, onRetry = onRetryLoad)
                 ListItem(
-                    leadingContent = { Icon(PlazaIcons.ErrorCircle, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                    modifier = Modifier.readableWidth(),
+                    leadingContent = { PlazaIcon(PlazaIcons.ErrorCircle, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                     trailingContent = { recovery?.let { action -> TextButton(onClick = action.onClick) { Text(action.label) } } },
                     colors = ListItemDefaults.colors(containerColor = LocalPlazaLayers.current.raised),
                 ) {
@@ -405,13 +425,14 @@ fun MessageThreadScreen(
                     stringResource(Res.string.message_draft_save_failed),
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = THREAD_GUTTER, vertical = Spacing.xs),
+                    modifier = Modifier.readableWidth().padding(horizontal = THREAD_GUTTER, vertical = Spacing.xs),
                 )
             }
             MessageComposer(
                 draftState = draftState,
                 state = state,
                 editorState = editorState,
+                handoff = handoff,
                 bottomInset = bottomInset,
                 onSend = onSend,
                 onRemoveQuote = onRemoveQuote,
@@ -497,10 +518,10 @@ private fun ScamReminderBanner(
         ListItem(
             onClick = { detailsOpen = true },
             leadingContent = {
-                Icon(Icons.Default.Warning, contentDescription = null, tint = contentColor, modifier = Modifier.size(20.dp))
+                PlazaIcon(Icons.Default.Warning, contentDescription = null, tint = contentColor, modifier = Modifier.size(20.dp))
             },
             trailingContent = {
-                Icon(
+                PlazaIcon(
                     Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = stringResource(Res.string.messages_scam_details),
                     tint = contentColor,
@@ -550,6 +571,7 @@ private fun ThreadTopBar(
             // Top and sides, as a TopAppBar's own insets are: in landscape the navigation bar can be
             // at the side, and the card's ⋮ would sit under it.
             .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .readableWidth()
             .padding(horizontal = THREAD_GUTTER, vertical = 4.dp),
     ) {
         Surface(
@@ -563,11 +585,16 @@ private fun ThreadTopBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = layers.raised),
                 navigationIcon = {
                     if (showBackButton) {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(Res.string.action_back),
-                            )
+                        AdaptiveGlassButton(
+                            action = GlassAction(label = stringResource(Res.string.action_back), onClick = onBack, symbol = "chevron.backward"),
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            IconButton(onClick = onBack) {
+                                PlazaIcon(
+                                    Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = stringResource(Res.string.action_back),
+                                )
+                            }
                         }
                     }
                 },
@@ -713,7 +740,7 @@ private fun MessageInfoSheet(
                         onDismiss()
                     }
                 }) {
-                    Icon(Icons.Default.Close, contentDescription = stringResource(Res.string.action_close))
+                    PlazaIcon(Icons.Default.Close, contentDescription = stringResource(Res.string.action_close))
                 }
             }
             content()
@@ -725,7 +752,7 @@ private fun MessageInfoSheet(
 private fun MessageBubbles(
     state: MessageThreadUiState,
     topClearance: Dp,
-    onOpenBrowser: (String) -> Unit,
+    onLinkClick: (String) -> Unit,
     onRetrySend: (String) -> Unit,
     onQuote: (MessageBubble) -> Unit,
     onDismissFailed: (String) -> Unit,
@@ -777,6 +804,7 @@ private fun MessageBubbles(
         LazyColumn(
             state = listState,
             reverseLayout = true,
+            flingBehavior = rememberReadingFlingBehavior(),
             modifier = Modifier.fillMaxSize(),
             // Keep the oldest messages clear of the floating title bar.
             contentPadding =
@@ -791,7 +819,7 @@ private fun MessageBubbles(
                         MessageBubbleRow(
                             message = row.message,
                             showDeliveryStatus = row.message.id == latestOutgoingId,
-                            onOpenBrowser = onOpenBrowser,
+                            onLinkClick = onLinkClick,
                             onRetrySend = { onRetrySend(row.message.id) },
                             onQuote = { onQuote(row.message) },
                             onDismissFailed = { onDismissFailed(row.message.id) },
@@ -872,7 +900,7 @@ private fun DayDivider(label: String) {
 private fun MessageBubbleRow(
     message: MessageBubble,
     showDeliveryStatus: Boolean,
-    onOpenBrowser: (String) -> Unit,
+    onLinkClick: (String) -> Unit,
     onRetrySend: () -> Unit,
     onQuote: () -> Unit,
     onDismissFailed: () -> Unit,
@@ -924,25 +952,31 @@ private fun MessageBubbleRow(
                         },
                     )
                 val contentModifier = if (message.status == SendStatus.FAILED) Modifier.alpha(FAILED_ALPHA) else Modifier
-                if (message.isMarkdown) {
+                val nodes = remember(message.content, message.isMarkdown) {
+                    if (message.isMarkdown) {
+                        // The API returns the typed source, including unexpanded sticker shortcodes.
+                        parseMarkdown(message.content, linkify = true, shortcode = NodeSeekStickers::urlFor)
+                    } else {
+                        val inlines = linkifyPlainText(message.content)
+                        if (inlines.any { it is InlineNode.Link }) listOf(RichNode.Paragraph(inlines)) else emptyList()
+                    }
+                }
+                if (nodes.isEmpty() && !message.isMarkdown) {
+                    Text(message.content, style = textStyle, modifier = contentModifier)
+                } else {
                     PostRichContent(
-                        // With the resolver, because 私信 arrive as the source that was typed: the
-                        // server expands `:ac01:` in its own renderer and hands the API the shortcode
-                        // untouched. Without it the emoji panel could send a sticker the thread then
-                        // showed back as six characters of punctuation.
-                        nodes = parseMarkdown(message.content, NodeSeekStickers::urlFor),
-                        onLinkClick = onOpenBrowser,
-                        onImageClick = onOpenBrowser,
+                        nodes = nodes,
+                        onLinkClick = { url ->
+                            // Markdown destinations can be site-relative; the content router takes absolute URLs.
+                            if (url.startsWith('/')) NodeSeekSite.absoluteUrl(url)?.let(onLinkClick) else onLinkClick(url)
+                        },
+                        onImageClick = onLinkClick,
                         textStyle = textStyle,
-                        // The long press belongs to the menu below. Left selectable, the renderer's own
-                        // `SelectionContainer` would take it first and only on the Markdown bubbles —
-                        // which is how a conversation came to offer 复制 on one side and nothing on the
-                        // other, the sender's MD switch deciding it without anyone having chosen that.
+                        // The long press belongs to the bubble's copy/quote menu, not text selection.
                         selectable = false,
+                        onLinkLongClick = { menuOpen = true },
                         modifier = contentModifier,
                     )
-                } else {
-                    Text(message.content, style = textStyle, modifier = contentModifier)
                 }
                 BubbleMenu(
                     expanded = menuOpen,
@@ -1026,7 +1060,7 @@ private fun BubbleMenuItem(
 ) {
     DropdownMenuItem(
         text = { Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)) },
-        leadingIcon = { Icon(icon, contentDescription = null) },
+        leadingIcon = { PlazaIcon(icon, contentDescription = null) },
         onClick = onClick,
     )
 }
@@ -1081,11 +1115,11 @@ private fun MessageStatusLine(
                     style = style,
                     color = muted,
                 )
-                Icon(PlazaIcons.Schedule, contentDescription = null, tint = muted, modifier = Modifier.size(13.dp))
+                PlazaIcon(PlazaIcons.Schedule, contentDescription = null, tint = muted, modifier = Modifier.size(13.dp))
             }
 
             SendStatus.FAILED -> {
-                Icon(
+                PlazaIcon(
                     PlazaIcons.ErrorCircle,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.error,
@@ -1136,6 +1170,7 @@ private fun MessageComposer(
     draftState: TextFieldState,
     state: MessageThreadUiState,
     editorState: MarkdownEditorState,
+    handoff: EmojiPanelHandoff,
     bottomInset: Dp,
     onSend: () -> Unit,
     onRemoveQuote: (String) -> Unit,
@@ -1160,7 +1195,7 @@ private fun MessageComposer(
     val panelOpen = editorState.formatOpen || editorState.emojiOpen
     // The panel stands in for the keyboard, and a keyboard is the one thing back is always expected
     // to dismiss before it leaves the screen.
-    PlazaBackHandler(enabled = panelOpen) { editorState.closePanels() }
+    PlazaBackHandler(enabled = panelOpen, onBack = handoff::closePanels)
 
     val layers = LocalPlazaLayers.current
     Surface(
@@ -1171,93 +1206,89 @@ private fun MessageComposer(
         shadowElevation = if (layers.shadows) 1.dp else 0.dp,
     ) {
         Column(Modifier.fillMaxWidth()) {
-            AttachmentTray(
-                attachments = state.attachments,
-                onRemove = onRemoveAttachment,
-                onRetry = onRetryAttachment,
-            )
-            // One quoted message waiting over the bar (3e): whose words, the first line of them, and a
-            // ✕. The excerpt goes through the conversation list's [previewText], so a quoted picture or
-            // sticker reads as [图片] or [表情] rather than as the Markdown that carries it.
-            state.quotes.forEach { quoted ->
-                QuotePreview(
-                    title =
-                    if (quoted.isMine) {
-                        stringResource(Res.string.message_quote_chip_mine)
-                    } else {
-                        stringResource(Res.string.message_quote_chip, state.userName)
-                    },
-                    excerpt = previewText(contentPreview(quoted.content)),
-                    titleColor = MaterialTheme.colorScheme.primary,
-                    leading = {
-                        Box(
-                            Modifier
-                                .width(3.dp)
-                                .height(36.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary),
-                        )
-                    },
-                    onRemove = { onRemoveQuote(quoted.id) },
-                    removeLabel = stringResource(Res.string.message_quote_remove),
-                    modifier = Modifier.padding(start = LayerPageGutter, end = LayerPageGutter, top = Spacing.xs),
+            Column(Modifier.readableWidth()) {
+                AttachmentTray(
+                    attachments = state.attachments,
+                    onRemove = onRemoveAttachment,
+                    onRetry = onRetryAttachment,
                 )
-            }
-            MessageInputBar(
-                draftState = draftState,
-                stickerPictures = stickerPictures,
-                canSend = state.canSend,
-                panelOpen = panelOpen,
-                emojiOpen = editorState.emojiOpen,
-                onTogglePanel = {
-                    if (panelOpen) {
-                        editorState.closePanels()
-                    } else {
-                        // Focus goes with the keyboard: a field that kept it would bring the keyboard
-                        // straight back up over the grid on the next recomposition, and tapping the field
-                        // is how the grid closes.
-                        focusManager.clearFocus()
-                        keyboard?.hide()
-                        editorState.toggleFormat()
-                    }
-                },
-                onToggleEmoji = {
-                    focusManager.clearFocus()
-                    editorState.dispatch(
-                        action = EditorAction.EMOJI,
-                        bodyState = draftState,
-                        onPickImages = pickImages,
-                        onPickHostedImages = onPickHostedImages,
-                        onFormatted = {},
-                        hideKeyboard = { keyboard?.hide() },
+                // One quoted message waiting over the bar (3e): whose words, the first line of them, and a
+                // ✕. The excerpt goes through the conversation list's [previewText], so a quoted picture or
+                // sticker reads as [图片] or [表情] rather than as the Markdown that carries it.
+                state.quotes.forEach { quoted ->
+                    QuotePreview(
+                        title =
+                        if (quoted.isMine) {
+                            stringResource(Res.string.message_quote_chip_mine)
+                        } else {
+                            stringResource(Res.string.message_quote_chip, state.userName)
+                        },
+                        excerpt = previewText(contentPreview(quoted.content)),
+                        titleColor = MaterialTheme.colorScheme.primary,
+                        leading = {
+                            Box(
+                                Modifier
+                                    .width(3.dp)
+                                    .height(36.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary),
+                            )
+                        },
+                        onRemove = { onRemoveQuote(quoted.id) },
+                        removeLabel = stringResource(Res.string.message_quote_remove),
+                        modifier = Modifier.padding(start = LayerPageGutter, end = LayerPageGutter, top = Spacing.xs),
                     )
-                },
-                fieldFocus = fieldFocus,
-                onFieldFocused = { editorState.closePanels() },
-                onSend = onSend,
-            )
-            if (editorState.formatOpen) {
-                ToolGrid(
-                    state = state,
-                    onAction = { action ->
-                        editorState.dispatch(
-                            action = action,
-                            bodyState = draftState,
-                            onPickImages = pickImages,
-                            onPickHostedImages = onPickHostedImages,
-                            // Straight back to the field: the placeholder the key inserted is selected,
-                            // and the next keystroke is meant to replace it.
-                            onFormatted = {
-                                editorState.closePanels()
-                                fieldFocus.requestFocus()
-                            },
-                            hideKeyboard = { keyboard?.hide() },
-                        )
+                }
+                MessageInputBar(
+                    draftState = draftState,
+                    stickerPictures = stickerPictures,
+                    canSend = state.canSend,
+                    panelOpen = panelOpen,
+                    emojiOpen = handoff.emojiSelected,
+                    onTogglePanel = {
+                        if (panelOpen) {
+                            handoff.closePanels()
+                        } else {
+                            // Focus goes with the keyboard: a field that kept it would bring the keyboard
+                            // straight back up over the grid on the next recomposition, and tapping the field
+                            // is how the grid closes.
+                            focusManager.clearFocus()
+                            keyboard?.hide()
+                            editorState.toggleFormat()
+                        }
                     },
-                    onCustomize = onCustomize,
+                    onToggleEmoji = {
+                        handoff.onEmojiTap {
+                            focusManager.clearFocus()
+                            keyboard?.hide()
+                        }
+                    },
+                    fieldFocus = fieldFocus,
+                    onFieldFocused = handoff::onFieldFocused,
+                    onSend = onSend,
                 )
+                if (editorState.formatOpen) {
+                    ToolGrid(
+                        state = state,
+                        onAction = { action ->
+                            handoff.dispatch(
+                                action = action,
+                                bodyState = draftState,
+                                onPickImages = pickImages,
+                                onPickHostedImages = onPickHostedImages,
+                                // Straight back to the field: the placeholder the key inserted is selected,
+                                // and the next keystroke is meant to replace it.
+                                onFormatted = {
+                                    fieldFocus.requestFocus()
+                                },
+                                hideKeyboard = { keyboard?.hide() },
+                            )
+                        },
+                        onCustomize = onCustomize,
+                    )
+                }
             }
-            if (editorState.emojiOpen) {
+            KeyboardPanelSlot(handoff, bottomInset) {
                 val panel = editorState.emojiPanelScope(draftState, stickerPictures)
                 NodeSeekEmojiPanel(
                     onInsert = panel.onInsert,
@@ -1266,19 +1297,6 @@ private fun MessageComposer(
                     onRecentChange = panel.onRecentChange,
                 )
             }
-            val bottomPadding = PaddingValues(bottom = bottomInset)
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (editorState.emojiOpen) {
-                            Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .paddingWithKeyboard(bottomPadding),
-            )
         }
     }
 }
@@ -1314,21 +1332,26 @@ private fun MessageInputBar(
     ) {
         // A toggle, so the key says which way it will go: + while the grid is away, ✕ on a tonal
         // disc while it is up, as 3e draws it.
-        IconToggleButton(
-            checked = panelOpen,
-            onCheckedChange = { onTogglePanel() },
-            colors =
-            IconButtonDefaults.iconToggleButtonColors(
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ),
+        AdaptiveGlassButton(
+            action = GlassAction(label = stringResource(Res.string.message_tools), onClick = onTogglePanel, symbol = if (panelOpen) "xmark" else "plus"),
             modifier = Modifier.size(INPUT_CONTROL_SIZE),
         ) {
-            Icon(
-                if (panelOpen) Icons.Default.Close else Icons.Default.Add,
-                contentDescription = stringResource(Res.string.message_tools),
-            )
+            IconToggleButton(
+                checked = panelOpen,
+                onCheckedChange = { onTogglePanel() },
+                colors =
+                IconButtonDefaults.iconToggleButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ),
+                modifier = Modifier.size(INPUT_CONTROL_SIZE),
+            ) {
+                PlazaIcon(
+                    if (panelOpen) Icons.Default.Close else Icons.Default.Add,
+                    contentDescription = stringResource(Res.string.message_tools),
+                )
+            }
         }
         MessageDraftField(
             draftState = draftState,
@@ -1341,21 +1364,26 @@ private fun MessageInputBar(
                 .focusRequester(fieldFocus)
                 .onFocusChanged { if (it.isFocused) onFieldFocused() },
         )
-        FilledIconButton(
-            onClick = onSend,
-            enabled = canSend,
-            colors =
-            IconButtonDefaults.filledIconButtonColors(
-                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            ),
+        AdaptiveGlassButton(
+            action = GlassAction(label = stringResource(Res.string.message_send), onClick = onSend, symbol = "arrow.up", enabled = canSend, prominent = true),
             modifier = Modifier.size(INPUT_CONTROL_SIZE),
         ) {
-            Icon(
-                Icons.AutoMirrored.Filled.Send,
-                contentDescription = stringResource(Res.string.message_send),
-                modifier = Modifier.size(20.dp),
-            )
+            FilledIconButton(
+                onClick = onSend,
+                enabled = canSend,
+                colors =
+                IconButtonDefaults.filledIconButtonColors(
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+                modifier = Modifier.size(INPUT_CONTROL_SIZE),
+            ) {
+                PlazaIcon(
+                    Icons.AutoMirrored.Filled.Send,
+                    contentDescription = stringResource(Res.string.message_send),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }
@@ -1406,7 +1434,7 @@ private fun MessageDraftField(
                         onCheckedChange = { onToggleEmoji() },
                         modifier = Modifier.size(40.dp),
                     ) {
-                        Icon(
+                        PlazaIcon(
                             EditorAction.EMOJI.icon,
                             contentDescription = stringResource(EditorAction.EMOJI.label),
                             modifier = Modifier.size(20.dp),
@@ -1518,7 +1546,7 @@ private fun ToolTile(
                 .cardBorder(layers, MaterialTheme.shapes.largeIncreased),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            PlazaIcon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Text(
             text = label,
@@ -1537,28 +1565,42 @@ private fun ToolTile(
 private fun ThreadMenu(onOpenBrowser: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val layers = LocalPlazaLayers.current
-    Box {
-        IconButton(onClick = { expanded = true }) {
-            Icon(Icons.Default.MoreVert, contentDescription = stringResource(Res.string.action_more))
-        }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            shape = MaterialTheme.shapes.largeIncreased,
-            containerColor = layers.raised,
-            shadowElevation = if (layers.shadows) 8.dp else 0.dp,
-            border = layers.cardBorderStroke,
-        ) {
-            DropdownMenuItem(
-                text = { Text(stringResource(Res.string.action_open_in_browser)) },
-                onClick = {
-                    expanded = false
-                    onOpenBrowser()
-                },
-            )
+    val action = threadMenuAction(onOpenBrowser)
+    AdaptiveGlassButton(action = action, modifier = Modifier.size(40.dp)) {
+        Box {
+            IconButton(onClick = { expanded = true }) {
+                PlazaIcon(Icons.Default.MoreVert, contentDescription = stringResource(Res.string.action_more))
+            }
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                shape = MaterialTheme.shapes.largeIncreased,
+                containerColor = layers.raised,
+                shadowElevation = if (layers.shadows) 8.dp else 0.dp,
+                border = layers.cardBorderStroke,
+            ) {
+                GlassMenuItems(action.menu, onDismissRequest = { expanded = false })
+            }
         }
     }
 }
+
+@Composable
+internal fun threadMenuAction(onOpenBrowser: () -> Unit): GlassAction =
+    GlassAction(
+        label = stringResource(Res.string.action_more),
+        onClick = {},
+        symbol = "ellipsis",
+        menu =
+        listOf(
+            GlassMenuAction(
+                label = stringResource(Res.string.action_open_in_browser),
+                onClick = onOpenBrowser,
+                symbol = "safari",
+                icon = PlazaIcons.OpenInNew,
+            ),
+        ),
+    )
 
 /**
  * A bubble hugs its text; only the 86 % cap comes from the parent.

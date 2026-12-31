@@ -28,7 +28,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.nodyssey.ui.navigation.GlassBottomNavigationBar
+import io.github.nodyssey.ui.common.FloatingBottomBarBandHeight
+import io.github.nodyssey.ui.navigation.BottomNavigationTabs
 import io.github.nodyssey.ui.navigation.TopLevelDestination
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.settings_theme_preview_accent
@@ -43,7 +44,7 @@ import io.github.plaza.designsys.theme.LocalLiquidGlassBackdrop
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.backdropGlass
-import io.github.plaza.designsys.theme.cardBorderStroke
+import io.github.plaza.designsys.theme.cardOutlineStroke
 import io.github.plaza.designsys.theme.cardShadow
 import io.github.plaza.designsys.theme.liquidGlassBackdropSource
 import io.github.plaza.designsys.theme.rememberLiquidGlassBackdrop
@@ -82,7 +83,7 @@ internal fun ThemePreviewCard(modifier: Modifier = Modifier) {
             modifier = Modifier.cardShadow(shape, layers.shadows).fillMaxWidth(),
             color = layers.card,
             shape = shape,
-            border = layers.cardBorderStroke,
+            border = layers.cardOutlineStroke,
         ) {
             Column {
                 Column(
@@ -159,11 +160,9 @@ internal fun ThemePreviewCard(modifier: Modifier = Modifier) {
                     }
                 }
                 CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdrop) {
-                    GlassBottomNavigationBar(
-                        current = TopLevelDestination.HOME,
-                        onSelect = {},
-                        modifier = Modifier.align(Alignment.Center),
-                    )
+                    Box(Modifier.align(Alignment.Center).fillMaxWidth().height(FloatingBottomBarBandHeight)) {
+                        BottomNavigationTabs(current = TopLevelDestination.HOME, onSelect = {}, unreadCount = 0)
+                    }
                 }
             }
         }

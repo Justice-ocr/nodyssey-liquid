@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,7 +21,6 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.maxLength
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -28,11 +29,8 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
@@ -57,11 +55,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.maxTextLength
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -106,7 +110,9 @@ import io.github.nodyssey.ui.resources.composer_restore_title
 import io.github.nodyssey.ui.resources.composer_saving
 import io.github.nodyssey.ui.resources.composer_select_board
 import io.github.nodyssey.ui.resources.composer_title_count
+import io.github.nodyssey.ui.resources.composer_title_edit
 import io.github.nodyssey.ui.resources.composer_title_hint
+import io.github.nodyssey.ui.resources.composer_title_new
 import io.github.nodyssey.ui.resources.composer_view_compare
 import io.github.nodyssey.ui.resources.composer_view_content
 import io.github.nodyssey.ui.resources.composer_view_preview
@@ -117,8 +123,14 @@ import io.github.nodyssey.ui.tools.vpsValuationViewModelFactory
 import io.github.nodyssey.ui.vote.VoteComposeDialog
 import io.github.plaza.core.TimeFormat
 import io.github.plaza.core.net.SiteError
+import io.github.plaza.designsys.component.AdaptiveGlassButton
+import io.github.plaza.designsys.component.AdaptiveGlassTopBar
 import io.github.plaza.designsys.component.EditorTextField
+import io.github.plaza.designsys.component.GlassAction
+import io.github.plaza.designsys.component.GlassDropdownMenu
+import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.PlazaBackHandler
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.component.PlazaSpinner
@@ -126,14 +138,17 @@ import io.github.plaza.designsys.component.ReadableTopBar
 import io.github.plaza.designsys.component.UserAvatar
 import io.github.plaza.designsys.editor.ComposerEditorBar
 import io.github.plaza.designsys.editor.EditorAction
+import io.github.plaza.designsys.editor.EmojiPanelHandoff
 import io.github.plaza.designsys.editor.InlinePictures
+import io.github.plaza.designsys.editor.MarkdownEditorState
 import io.github.plaza.designsys.editor.ToolbarCustomizeSheet
+import io.github.plaza.designsys.editor.rememberEmojiPanelHandoff
 import io.github.plaza.designsys.editor.rememberMarkdownEditorState
 import io.github.plaza.designsys.theme.CommentBody
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.cardBorderStroke
-import io.github.plaza.designsys.theme.paddingWithKeyboard
+import io.github.plaza.designsys.theme.nativeControls
 import io.github.plaza.designsys.theme.readableWidth
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -209,7 +224,7 @@ fun PostComposerRoute(
         onDismissVoteCreation = viewModel::dismissVoteCreation,
         payeeUid = viewModel::receiveCodePayeeUid,
         onInsertReceiveCode = viewModel::insertReceiveCode,
-        onOpenValuation = { composingValuation = true },
+        onOpenValuation = if (exchangeRateRepository != null) ({ composingValuation = true }) else null,
         modifier = modifier,
     )
     if (composingValuation && valuationViewModel != null) {
@@ -316,8 +331,10 @@ fun PostComposerScreen(
     onDismissVoteCreation: () -> Unit = {},
     payeeUid: () -> Long? = { null },
     onInsertReceiveCode: (Int, Long, String, Boolean) -> Unit = { _, _, _, _ -> },
-    onOpenValuation: () -> Unit = {},
+    onOpenValuation: (() -> Unit)? = null,
 ) {
+    val editorState = rememberMarkdownEditorState()
+    val handoff = rememberEmojiPanelHandoff(editorState, rememberReplyKeyboardInsetDp())
     // While a publish is in flight the request may already have created the topic; leaving now would
     // cancel the ViewModel, keep the draft, and set up a duplicate post on the next attempt. Preview
     // reuses the same handler so system back mirrors the top bar's arrow instead of closing.
@@ -344,8 +361,14 @@ fun PostComposerScreen(
                     state.savedAtMillis?.let { stringResource(Res.string.composer_draft_saved, formatTime(it)) }
                         ?: stringResource(Res.string.composer_draft_saving)
                 },
-                onClose = onClose,
-                onViewModeChange = onViewModeChange,
+                onClose = {
+                    handoff.closePanels()
+                    onClose()
+                },
+                onViewModeChange = { mode ->
+                    handoff.closePanels()
+                    onViewModeChange(mode)
+                },
                 onPublish = onPublish,
             )
         },
@@ -361,18 +384,26 @@ fun PostComposerScreen(
                 PlazaSpinner(Modifier.describedAsLoading())
             }
         } else if (loadError != null) {
+            // The thread being edited when there is one, the new-discussion page otherwise.
+            val pageUrl = state.edit?.let { NodeSeekSite.BASE_URL + NodeSeekSite.postPath(it.postId, it.page) }
+                ?: (NodeSeekSite.BASE_URL + NodeSeekSite.NEW_DISCUSSION_PATH)
             SiteErrorState(
                 error = loadError,
                 onRetry = onRetryLoad,
-                onOpenBrowser = { onOpenBrowser(loadError.webViewUrl(NodeSeekSite.BASE_URL)) },
+                onOpenBrowser = { onOpenBrowser(loadError.webViewUrl(pageUrl)) },
                 onSignIn = onSignIn,
                 onVerify = onVerify,
+                readablePageUrl = pageUrl,
                 modifier = Modifier.padding(padding),
             )
         } else if (state.viewMode == ComposerViewMode.PREVIEW) {
             PreviewContent(state = state, modifier = Modifier.padding(padding))
         } else {
+            val direction = LocalLayoutDirection.current
             EditorContent(
+                editorState = editorState,
+                handoff = handoff,
+                baseBottomInset = padding.calculateBottomPadding(),
                 state = state,
                 titleState = titleState,
                 bodyState = bodyState,
@@ -388,7 +419,11 @@ fun PostComposerScreen(
                 payeeUid = payeeUid,
                 onInsertReceiveCode = onInsertReceiveCode,
                 onOpenValuation = onOpenValuation,
-                modifier = Modifier.paddingWithKeyboard(padding),
+                modifier = Modifier.padding(
+                    start = padding.calculateStartPadding(direction),
+                    top = padding.calculateTopPadding(),
+                    end = padding.calculateEndPadding(direction),
+                ),
             )
         }
     }
@@ -423,44 +458,125 @@ private fun ComposerTopBar(
     onPublish: () -> Unit,
 ) {
     ReadableTopBar { barInsets ->
-        TopAppBar(
-            windowInsets = barInsets,
-            title = {
-                draftStatus?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        // The slot is what the two view toggles and 发布 leave, which in English or at a
-                        // large text size is less than the sentence; cut, it should say so.
-                        overflow = TextOverflow.Ellipsis,
+        val title = stringResource(if (isEditing) Res.string.composer_title_edit else Res.string.composer_title_new)
+        val materialBar: @Composable () -> Unit = {
+            TopAppBar(
+                windowInsets = barInsets,
+                title = {
+                    Column {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        draftStatus?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                // The slot is what the two view toggles and 发布 leave, which in English or at a
+                                // large text size is less than the sentence; cut, it should say so.
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onClose, enabled = !isPublishing) {
+                        PlazaIcon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = stringResource(Res.string.action_cancel),
+                            modifier = Modifier.size(TopBarIconSize),
+                        )
+                    }
+                },
+                actions = {
+                    ViewModeToggle(ComposerViewMode.COMPARE, PlazaIcons.VerticalSplit, viewMode, onViewModeChange)
+                    ViewModeToggle(ComposerViewMode.PREVIEW, PlazaIcons.Visibility, viewMode, onViewModeChange)
+                    PublishButton(
+                        isPublishing = isPublishing,
+                        enabled = canPublish,
+                        isEditing = isEditing,
+                        onClick = onPublish,
                     )
-                }
-            },
-            navigationIcon = {
-                IconButton(onClick = onClose, enabled = !isPublishing) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = stringResource(Res.string.action_cancel),
-                        modifier = Modifier.size(TopBarIconSize),
-                    )
-                }
-            },
-            actions = {
-                ViewModeToggle(ComposerViewMode.COMPARE, PlazaIcons.VerticalSplit, viewMode, onViewModeChange)
-                ViewModeToggle(ComposerViewMode.PREVIEW, PlazaIcons.Visibility, viewMode, onViewModeChange)
-                PublishButton(
-                    isPublishing = isPublishing,
-                    enabled = canPublish,
-                    isEditing = isEditing,
-                    onClick = onPublish,
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = LocalPlazaLayers.current.card),
+                // The thread's bar height (2b), as 3c draws this one: a status line, two toggles and 发布.
+                expandedHeight = TopBarHeight,
+            )
+        }
+        if (nativeControls) {
+            val statusBarHeight = with(LocalDensity.current) { barInsets.getTop(this).toDp() }
+            val publishLabel =
+                stringResource(
+                    when {
+                        isPublishing && isEditing -> Res.string.composer_saving
+                        isPublishing -> Res.string.composer_publishing
+                        isEditing -> Res.string.action_save
+                        else -> Res.string.action_publish
+                    },
                 )
-            },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = LocalPlazaLayers.current.card),
-            // The thread's bar height (2b), as 3c draws this one: a status line, two toggles and 发布.
-            expandedHeight = TopBarHeight,
-        )
+            AdaptiveGlassTopBar(
+                title = title,
+                titleAction = null,
+                back =
+                GlassAction(
+                    label = stringResource(Res.string.action_cancel),
+                    onClick = onClose,
+                    symbol = "xmark",
+                    enabled = !isPublishing,
+                ),
+                actions =
+                listOf(
+                    GlassAction(
+                        label = stringResource(Res.string.composer_view_compare),
+                        onClick = {
+                            onViewModeChange(
+                                if (viewMode == ComposerViewMode.COMPARE) {
+                                    ComposerViewMode.CONTENT
+                                } else {
+                                    ComposerViewMode.COMPARE
+                                },
+                            )
+                        },
+                        symbol = "rectangle.split.2x1",
+                    ),
+                    GlassAction(
+                        label = stringResource(Res.string.composer_view_preview),
+                        onClick = {
+                            onViewModeChange(
+                                if (viewMode == ComposerViewMode.PREVIEW) {
+                                    ComposerViewMode.CONTENT
+                                } else {
+                                    ComposerViewMode.PREVIEW
+                                },
+                            )
+                        },
+                        symbol = "eye",
+                    ),
+                    GlassAction(
+                        label = publishLabel,
+                        title = publishLabel,
+                        onClick = onPublish,
+                        symbol = "arrow.up",
+                        enabled = canPublish,
+                        loading = isPublishing,
+                        prominent = true,
+                        compact = true,
+                    ),
+                ),
+                subtitle = draftStatus,
+                modifier = Modifier.fillMaxWidth().height(statusBarHeight + TopBarHeight),
+                blurBackground = true,
+                barInsets = barInsets,
+            ) {
+                materialBar()
+            }
+            return@ReadableTopBar
+        }
+        materialBar()
     }
 }
 
@@ -481,7 +597,7 @@ private fun ViewModeToggle(
             checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         ),
     ) {
-        Icon(icon, contentDescription = stringResource(mode.labelRes), modifier = Modifier.size(TopBarIconSize))
+        PlazaIcon(icon, contentDescription = stringResource(mode.labelRes), modifier = Modifier.size(TopBarIconSize))
     }
 }
 
@@ -538,6 +654,9 @@ private fun PublishButton(
 
 @Composable
 private fun EditorContent(
+    editorState: MarkdownEditorState,
+    handoff: EmojiPanelHandoff,
+    baseBottomInset: Dp,
     state: PostComposerUiState,
     titleState: TextFieldState,
     bodyState: TextFieldState,
@@ -552,18 +671,15 @@ private fun EditorContent(
     onDismissVoteCreation: () -> Unit,
     payeeUid: () -> Long?,
     onInsertReceiveCode: (Int, Long, String, Boolean) -> Unit,
-    onOpenValuation: () -> Unit,
+    onOpenValuation: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val editorState = rememberMarkdownEditorState()
     val focusRequester = remember { FocusRequester() }
     var customizing by rememberSaveable { mutableStateOf(false) }
     var composingVote by rememberSaveable { mutableStateOf(false) }
     var composingReceiveCode by rememberSaveable { mutableStateOf(false) }
     var pickingHosted by rememberSaveable { mutableStateOf(false) }
 
-    // The keyboard padding is the caller's — [paddingWithKeyboard] has to sit next to the Scaffold
-    // padding it consumes, and applying `imePadding` again here would put the gap right back.
     Column(modifier = modifier.fillMaxSize()) {
         ComposerOptions(state = state, onBoardSelect = onBoardSelect, onPermissionSelect = onPermissionSelect)
         // A reply has no title and no 阅读权限 of its own, so editing one shows neither — the same
@@ -571,8 +687,8 @@ private fun EditorContent(
         if (state.isThreadLevelEdit) {
             TitleField(
                 titleState = titleState,
-                length = state.title.length,
                 onNext = { focusRequester.requestFocus() },
+                onFocused = handoff::onFieldFocused,
             )
         }
         // One value for the field and the panel's backspace, so the two agree on what a sticker is.
@@ -582,6 +698,7 @@ private fun EditorContent(
             bodyState = bodyState,
             stickerPictures = stickerPictures,
             focusRequester = focusRequester,
+            onFieldFocused = handoff::onFieldFocused,
             modifier = Modifier.weight(1f),
         )
         AttachmentTray(
@@ -593,6 +710,8 @@ private fun EditorContent(
             actions = state.toolbar.enabled,
             bodyState = bodyState,
             editorState = editorState,
+            handoff = handoff,
+            baseBottomInset = baseBottomInset,
             // The column the title and the body are in, so on a tablet the eight format keys are not
             // stretched across the window into bars a few hundred dp wide each. The bar only: the
             // emoji panel under it stands in for the keyboard, and spans the window as one does.
@@ -669,16 +788,17 @@ private fun BodyArea(
     bodyState: TextFieldState,
     stickerPictures: InlinePictures,
     focusRequester: FocusRequester,
+    onFieldFocused: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (state.viewMode != ComposerViewMode.COMPARE) {
-        BodyField(bodyState, stickerPictures, focusRequester, modifier)
+        BodyField(bodyState, stickerPictures, focusRequester, onFieldFocused, modifier)
         return
     }
     // 对照: the site puts the two side by side, which needs a width a phone does not have. Stacked
     // keeps the pairing — edit above, result below — without shrinking either to an unreadable column.
     Column(modifier = modifier) {
-        BodyField(bodyState, stickerPictures, focusRequester, Modifier.weight(1f))
+        BodyField(bodyState, stickerPictures, focusRequester, onFieldFocused, Modifier.weight(1f))
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         MarkdownPreviewBody(
             markdown = state.body,
@@ -697,6 +817,7 @@ private fun BodyField(
     bodyState: TextFieldState,
     stickerPictures: InlinePictures,
     focusRequester: FocusRequester,
+    onFieldFocused: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     EditorTextField(
@@ -708,6 +829,7 @@ private fun BodyField(
         modifier = modifier
             .readableWidth()
             .focusRequester(focusRequester)
+            .onFocusChanged { if (it.isFocused) onFieldFocused() }
             .padding(horizontal = PageMargin, vertical = Spacing.md),
         // The body owns the rest of the screen, so the placeholder is drawn against all of it rather
         // than against one line's worth.
@@ -718,13 +840,10 @@ private fun BodyField(
 @Composable
 private fun TitleField(
     titleState: TextFieldState,
-    length: Int,
     /** The keyboard's action key: on to the body, as a single-line title's used to. */
     onNext: () -> Unit,
+    onFocused: () -> Unit,
 ) {
-    // Borderless and large (1d): the title is the first line of the page rather than a form field,
-    // and at 22sp it already reads as the heading the thread will show. It wraps instead of
-    // scrolling sideways, because a 60-character title on one line is a title nobody can proofread.
     EditorTextField(
         state = titleState,
         hint = stringResource(Res.string.composer_title_hint),
@@ -732,23 +851,23 @@ private fun TitleField(
         // The placeholder is not bold: the weight belongs to a title that exists.
         hintStyle = TitleStyle.copy(fontWeight = FontWeight.Normal),
         lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = TITLE_MAX_LINES),
-        // Enforced at the input layer rather than trimmed afterwards: truncating in the ViewModel
-        // cut composing text out from under the IME, which made the field stutter mid-word.
-        // Wrapping is the only reason this is MultiLine; a title is still one line to the site, so a
-        // pasted or typed line break is dropped rather than published.
-        inputTransformation = NoLineBreaks.maxLength(PostComposerViewModel.MAX_TITLE_LENGTH),
+        // Wrap long titles visually, but keep the submitted title on one line.
+        inputTransformation = TitleInput,
         // Multi-line fields get a return key by default, and here it would only ever be dropped.
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
         onKeyboardAction = { onNext() },
-        modifier = Modifier.readableWidth().padding(start = PageMargin, end = PageMargin, top = Spacing.lg),
+        modifier = Modifier
+            .readableWidth()
+            .onFocusChanged { if (it.isFocused) onFocused() }
+            .padding(start = PageMargin, end = PageMargin, top = Spacing.lg),
         container = { content ->
             Row(verticalAlignment = Alignment.Bottom) {
                 Box(Modifier.weight(1f)) { content() }
                 Text(
                     text = stringResource(
                         Res.string.composer_title_count,
-                        length,
-                        PostComposerViewModel.MAX_TITLE_LENGTH,
+                        titleState.text.titleLength(),
+                        MAX_TITLE_LENGTH,
                     ),
                     style = MaterialTheme.typography.labelSmall,
                     fontSize = 11.sp,
@@ -768,12 +887,19 @@ private const val TITLE_MAX_LINES = 3
  * place. Replacing the whole text at once moved a caret anywhere inside it to the end: an Enter
  * pressed mid-title left the title as it was and sent the next word typed to its end.
  */
-internal object NoLineBreaks : InputTransformation {
+private object TitleInput : InputTransformation {
+    override fun SemanticsPropertyReceiver.applySemantics() {
+        maxTextLength = MAX_TITLE_LENGTH
+    }
+
     override fun TextFieldBuffer.transformInput() {
         val text = asCharSequence()
         for (index in text.indices.reversed()) {
             if (text[index] == '\n' || text[index] == '\r') replace(index, index + 1, "")
         }
+        // maxLengthReject counts UTF-16 units and would also block shortening an oversized draft.
+        val newLength = text.titleLength()
+        if (newLength > MAX_TITLE_LENGTH && newLength > originalText.titleLength()) revertAllChanges()
     }
 }
 
@@ -807,47 +933,81 @@ private fun ComposerOptions(
         }
         // Not offered on an edit: `edit-discussion` takes no board, and moving a thread between
         // boards is a moderator action rather than something its author can do here.
+        val nativeChrome = nativeControls
         if (!state.isEditing) {
-            Box {
-                ComposerChip(
-                    label = state.boardTitle?.let { stringResource(Res.string.composer_board_target, it) }
-                        ?: stringResource(Res.string.composer_select_board),
-                    filled = state.boardTitle != null,
-                    error = boardMissing,
-                    onClick = { boardMenuOpen = true },
+            val boardLabel =
+                state.boardTitle?.let { stringResource(Res.string.composer_board_target, it) }
+                    ?: stringResource(Res.string.composer_select_board)
+            val boardMenu = state.boards.map { board ->
+                GlassMenuAction(
+                    label = board.title,
+                    onClick = { onBoardSelect(board) },
+                    selected = board.slug == state.boardSlug,
                 )
-                DropdownMenu(expanded = boardMenuOpen, onDismissRequest = { boardMenuOpen = false }) {
-                    state.boards.forEach { board ->
-                        DropdownMenuItem(
-                            text = { Text(board.title) },
-                            onClick = {
-                                onBoardSelect(board)
-                                boardMenuOpen = false
-                            },
-                        )
-                    }
+            }
+            val boardChipBox: @Composable () -> Unit = {
+                Box {
+                    ComposerChip(
+                        label = boardLabel,
+                        filled = state.boardTitle != null,
+                        error = boardMissing,
+                        onClick = { boardMenuOpen = true },
+                    )
+                    GlassDropdownMenu(expanded = boardMenuOpen, onDismissRequest = { boardMenuOpen = false }, actions = boardMenu)
                 }
+            }
+            if (nativeChrome) {
+                AdaptiveGlassButton(
+                    action =
+                    GlassAction(
+                        label = boardLabel,
+                        title = boardLabel,
+                        onClick = {},
+                        symbol = "square.grid.2x2",
+                        menu = boardMenu,
+                    ),
+                ) {
+                    boardChipBox()
+                }
+            } else {
+                boardChipBox()
             }
         }
-        Box {
-            ComposerChip(
-                label = permissionLabel(state.permission),
-                filled = false,
-                error = false,
-                leading = if (state.permission == PostPermission.PUBLIC) PlazaIcons.Public else Icons.Default.Lock,
-                onClick = { permissionMenuOpen = true },
+        val permLabel = permissionLabel(state.permission)
+        val permissionMenu = state.permissionOptions.map { permission ->
+            GlassMenuAction(
+                label = permissionLabel(permission),
+                onClick = { onPermissionSelect(permission) },
+                selected = permission == state.permission,
             )
-            DropdownMenu(expanded = permissionMenuOpen, onDismissRequest = { permissionMenuOpen = false }) {
-                state.permissionOptions.forEach { permission ->
-                    DropdownMenuItem(
-                        text = { Text(permissionLabel(permission)) },
-                        onClick = {
-                            onPermissionSelect(permission)
-                            permissionMenuOpen = false
-                        },
-                    )
-                }
+        }
+        val permChipBox: @Composable () -> Unit = {
+            Box {
+                ComposerChip(
+                    label = permLabel,
+                    filled = false,
+                    error = false,
+                    leading = if (state.permission == PostPermission.PUBLIC) PlazaIcons.Public else Icons.Default.Lock,
+                    onClick = { permissionMenuOpen = true },
+                )
+                GlassDropdownMenu(expanded = permissionMenuOpen, onDismissRequest = { permissionMenuOpen = false }, actions = permissionMenu)
             }
+        }
+        if (nativeChrome) {
+            AdaptiveGlassButton(
+                action =
+                GlassAction(
+                    label = permLabel,
+                    title = permLabel,
+                    onClick = {},
+                    symbol = if (state.permission == PostPermission.PUBLIC) "globe" else "lock",
+                    menu = permissionMenu,
+                ),
+            ) {
+                permChipBox()
+            }
+        } else {
+            permChipBox()
         }
     }
 }
@@ -885,7 +1045,7 @@ private fun ComposerChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            leading?.let { Icon(it, contentDescription = null, modifier = Modifier.padding(end = 2.dp).size(14.dp)) }
+            leading?.let { PlazaIcon(it, contentDescription = null, modifier = Modifier.padding(end = 2.dp).size(14.dp)) }
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
@@ -893,7 +1053,7 @@ private fun ComposerChip(
                 fontWeight = if (filled) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
             )
-            Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp))
+            PlazaIcon(Icons.Default.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp))
         }
     }
 }
@@ -945,7 +1105,7 @@ private fun DraftRecoveryDialog(
     val title = draft.title.ifBlank { stringResource(Res.string.composer_title_hint) }
     AlertDialog(
         onDismissRequest = {},
-        icon = { Icon(PlazaIcons.Drafts, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+        icon = { PlazaIcon(PlazaIcons.Drafts, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
         title = { Text(stringResource(Res.string.composer_restore_title)) },
         text = {
             Text(

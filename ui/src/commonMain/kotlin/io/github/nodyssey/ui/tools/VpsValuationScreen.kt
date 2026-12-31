@@ -46,13 +46,14 @@ import io.github.nodyssey.ui.common.ToolSectionCard
 import io.github.nodyssey.ui.common.ToolTopBar
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_refresh
+import io.github.nodyssey.ui.resources.liquid_vps_currency
+import io.github.nodyssey.ui.resources.liquid_vps_cycle
+import io.github.nodyssey.ui.resources.liquid_vps_title
 import io.github.nodyssey.ui.resources.vps_ask_price
 import io.github.nodyssey.ui.resources.vps_broker_percent
 import io.github.nodyssey.ui.resources.vps_buyer_total
 import io.github.nodyssey.ui.resources.vps_clear_manual_rate
 import io.github.nodyssey.ui.resources.vps_contract
-import io.github.nodyssey.ui.resources.vps_currency
-import io.github.nodyssey.ui.resources.vps_cycle
 import io.github.nodyssey.ui.resources.vps_cycle_half_year
 import io.github.nodyssey.ui.resources.vps_cycle_month
 import io.github.nodyssey.ui.resources.vps_cycle_quarter
@@ -76,7 +77,6 @@ import io.github.nodyssey.ui.resources.vps_remaining_days
 import io.github.nodyssey.ui.resources.vps_remaining_value
 import io.github.nodyssey.ui.resources.vps_renewal_price
 import io.github.nodyssey.ui.resources.vps_seller_receives
-import io.github.nodyssey.ui.resources.vps_title
 import io.github.nodyssey.ui.resources.vps_transaction
 import io.github.nodyssey.ui.resources.vps_transfer_fee
 import io.github.plaza.designsys.component.LayerCard
@@ -153,7 +153,7 @@ fun VpsValuationScreen(
 ) {
     Scaffold(
         modifier = modifier,
-        topBar = { ToolTopBar(stringResource(Res.string.vps_title), onBack) },
+        topBar = { ToolTopBar(stringResource(Res.string.liquid_vps_title), onBack) },
     ) { padding ->
         Column(
             modifier = Modifier.padding(padding).fillMaxSize().readableWidth().verticalScroll(rememberScrollState())
@@ -255,7 +255,7 @@ private fun DecimalField(value: String, onChange: (String) -> Unit, label: Strin
 private fun CurrencyPicker(value: ValuationCurrency, onChange: (ValuationCurrency) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Column {
-        OutlinedButton(onClick = { expanded = true }) { Text("${stringResource(Res.string.vps_currency)} · ${value.code}") }
+        OutlinedButton(onClick = { expanded = true }) { Text("${stringResource(Res.string.liquid_vps_currency)} · ${value.code}") }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             ValuationCurrency.entries.forEach { currency ->
                 DropdownMenuItem(text = { Text(currency.code) }, onClick = {
@@ -271,7 +271,7 @@ private fun CurrencyPicker(value: ValuationCurrency, onChange: (ValuationCurrenc
 private fun CyclePicker(value: RenewalCycle, onChange: (RenewalCycle) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Column {
-        OutlinedButton(onClick = { expanded = true }) { Text(stringResource(Res.string.vps_cycle) + " · " + cycleName(value)) }
+        OutlinedButton(onClick = { expanded = true }) { Text(stringResource(Res.string.liquid_vps_cycle) + " · " + cycleName(value)) }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             RenewalCycle.entries.forEach { cycle ->
                 DropdownMenuItem(text = { Text(cycleName(cycle)) }, onClick = {

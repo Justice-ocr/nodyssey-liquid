@@ -14,14 +14,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -43,23 +38,28 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.describedAsLoading
+import io.github.nodyssey.ui.common.siteTimeLabel
+import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.resources.Res
-import io.github.nodyssey.ui.resources.action_back
 import io.github.nodyssey.ui.resources.action_retry
 import io.github.nodyssey.ui.resources.my_content_all_boards
 import io.github.nodyssey.ui.resources.my_content_end
 import io.github.nodyssey.ui.resources.my_content_sort_newest
 import io.github.nodyssey.ui.resources.my_content_sort_oldest
+import io.github.plaza.designsys.component.AdaptiveTopBar
+import io.github.plaza.designsys.component.GlassDropdownMenu
+import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerCardGap
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
-import io.github.plaza.designsys.component.OneHandTopAppBar
 import io.github.plaza.designsys.component.PlazaChipDefaults
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.StatusAction
 import io.github.plaza.designsys.component.StatusView
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
+import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.readableWidth
@@ -90,7 +90,9 @@ internal fun <T : Any> MyContentScreen(
     onSortSelected: (MyContentSort) -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
-    onOpenBrowser: () -> Unit,
+    onOpenBrowser: (String) -> Unit,
+    /** This screen's own web page — the reader's space tab — for the security check's way out. */
+    webPageUrl: String,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -100,17 +102,10 @@ internal fun <T : Any> MyContentScreen(
     Scaffold(
         modifier = modifier.nestedScroll(appBarState.nestedScrollConnection),
         topBar = {
-            OneHandTopAppBar(
+            AdaptiveTopBar(
                 title = title,
                 state = appBarState,
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(Res.string.action_back),
-                        )
-                    }
-                },
+                onBack = onBack,
             )
         },
     ) { padding ->
@@ -133,9 +128,10 @@ internal fun <T : Any> MyContentScreen(
                     SiteErrorState(
                         error = state.error,
                         onRetry = onRetry,
-                        onOpenBrowser = onOpenBrowser,
+                        onOpenBrowser = { onOpenBrowser(state.error.webViewUrl(webPageUrl)) },
                         onSignIn = onSignIn,
                         onVerify = onVerify,
+                        readablePageUrl = webPageUrl,
                     )
 
                 state.isEmpty ->
@@ -176,16 +172,24 @@ private fun <T : Any> MyContentFilters(
             val all = stringResource(Res.string.my_content_all_boards)
             MenuChip(
                 label = state.board ?: all,
-                options = listOf(all) + state.boards,
-                onSelected = { index ->
-                    onBoardSelected(if (index == 0) null else state.boards[index - 1])
+                actions = (listOf(null) + state.boards).map { board ->
+                    GlassMenuAction(
+                        label = board ?: all,
+                        onClick = { onBoardSelected(board) },
+                        selected = board == state.board,
+                    )
                 },
             )
         }
         MenuChip(
             label = stringResource(state.sort.labelRes()),
-            options = MyContentSort.entries.map { stringResource(it.labelRes()) },
-            onSelected = { index -> onSortSelected(MyContentSort.entries[index]) },
+            actions = MyContentSort.entries.map { sort ->
+                GlassMenuAction(
+                    label = stringResource(sort.labelRes()),
+                    onClick = { onSortSelected(sort) },
+                    selected = sort == state.sort,
+                )
+            },
         )
         Box(Modifier.weight(1f))
         // The site's own total, not what has been loaded: this line answers "how many do I have",
@@ -210,8 +214,7 @@ private fun MyContentSort.labelRes(): StringResource =
 @Composable
 private fun MenuChip(
     label: String,
-    options: List<String>,
-    onSelected: (Int) -> Unit,
+    actions: List<GlassMenuAction>,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -223,24 +226,14 @@ private fun MenuChip(
             colors = PlazaChipDefaults.assistChipColors(),
             border = PlazaChipDefaults.border(),
             trailingIcon = {
-                Icon(
+                PlazaIcon(
                     Icons.Default.ArrowDropDown,
                     contentDescription = null,
                     modifier = Modifier.size(AssistChipDefaults.IconSize),
                 )
             },
         )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            options.forEachIndexed { index, option ->
-                DropdownMenuItem(
-                    text = { Text(option) },
-                    onClick = {
-                        expanded = false
-                        onSelected(index)
-                    },
-                )
-            }
-        }
+        GlassDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, actions = actions)
     }
 }
 
@@ -257,6 +250,7 @@ private fun <T : Any> MyContentList(
     // is its own `LayerCard`, so the list is spaced rather than ruled.
     LazyColumn(
         state = listState,
+        flingBehavior = rememberReadingFlingBehavior(),
         contentPadding = PaddingValues(start = LayerPageGutter, end = LayerPageGutter, top = 4.dp),
         verticalArrangement = Arrangement.spacedBy(LayerCardGap),
     ) {
@@ -351,7 +345,7 @@ internal fun MyCommentRow(
         Text(text = excerpt, style = MaterialTheme.typography.bodyLarge)
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             floor?.let { MetaText(it) }
-            createdAtText?.let { MetaText(it) }
+            createdAtText?.let { MetaText(siteTimeLabel(it)) }
         }
     }
 }

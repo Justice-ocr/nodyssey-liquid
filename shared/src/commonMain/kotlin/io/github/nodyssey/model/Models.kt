@@ -1,10 +1,18 @@
 package io.github.nodyssey.model
 
+import androidx.compose.runtime.Immutable
 import io.github.plaza.core.richtext.RichNode
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/** One row in a topic list. */
+/**
+ * One row in a topic list.
+ *
+ * `@Immutable` because every refresh of a list — and every read mark, which invalidates the feed —
+ * decodes these afresh from Room. Unannotated, a row from this module is compared by instance, so an
+ * unchanged row still redrew; the class is flat, so comparing by value costs next to nothing.
+ */
+@Immutable
 data class PostSummary(
     val postId: Long,
     val title: String,
@@ -174,13 +182,17 @@ data class PostContent(
      */
     val isMine: Boolean = false,
     /**
-     * 置顶 — a moderator pinned this floor, so the site draws a pin beside its number and hoists it
+     * 置顶 — the thread's author pinned this floor, so the site draws a pin beside its number and hoists it
      * above the rest of page 1.
      *
      * Two sources, like [isBlocked]: the markup's `pined-comment-badge` (which a signed-out read
      * still carries) and `__config__`'s `comments[].pined`.
      */
     val isPinned: Boolean = false,
+    /** The page's signed-in account owns the thread and may pin this reply (never the opening post). */
+    val canPin: Boolean = false,
+    /** NodeSeek featured this reply on the page that supplied it. */
+    val isHot: Boolean = false,
 )
 
 /**

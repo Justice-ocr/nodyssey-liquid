@@ -1,10 +1,10 @@
-# Nodyssey 非官方分支
+# Nodyssey Air（Nodyssey 非官方衍生分支）
 
-基于 [Nodyssey](https://github.com/5151561/nodyssey) 的非官方 Android 分支，用于在支持的网络中配合 DoH 与 ECH 直连 NodeSeek。协议继续使用 GPL-3.0，感谢上游作者。
+基于 [Nodyssey](https://github.com/5151561/nodyssey) 的非官方衍生分支，用于在支持的网络中配合 DoH 与 ECH 直连 NodeSeek。协议继续使用 GPL-3.0，感谢上游作者。
 
 - 下载：[weishiair/nodyssey Releases](https://github.com/weishiair/nodyssey/releases)。
-- 交流与反馈：[Telegram 交流群](https://t.me/+JGCIMJmPrj0wZGVh)，也可从 App「设置 → 关于 Nodyssey → Telegram 交流群」加入。
-- 从 1.3.0 起，应用名统一为 `Nodyssey`，版本号使用 `1.3.0` 这样的常规格式，不再附加 ECH；ECH 继续作为加密 DNS 与 TLS 功能提供。
+- 交流与反馈：[Telegram 交流群](https://t.me/+JGCIMJmPrj0wZGVh)，也可从 App「设置 → 关于 Nodyssey Air → Telegram 交流群」加入。
+- 应用显示名使用 `Nodyssey Air`，以与官方原版 `Nodyssey` 明确区分（开发包显示为 `Nodyssey Air Dev`）；版本号继续沿用 `1.4.x` 常规格式，不再附加 ECH，ECH 继续作为加密 DNS 与 TLS 功能提供。
 - 包名 `io.github.nodyssey.debug`，可与官方版共存。沿用旧 ECH 版本的同一包名和签名，可直接覆盖升级并保留数据。
 - Android 8–16 使用内置 Conscrypt，Android 17 及以上使用系统 ECH。
 - 提供纯白及清爽蓝、薄荷绿、暖米色、柔雾紫主题，纯白为默认配色，深色模式对应中性黑灰；帖子支持通栏、轻卡片与官方原版，默认轻卡片，引用块和悬浮控件单独分层，保留签名档与连续阅读。已有的自选配色继续保留。Release 包不包含 LeakCanary。
@@ -23,6 +23,16 @@
 原生登录收到成功响应后，会等系统 Cookie 写入回调再检查登录状态。如果仍没有可读会话，登录页提供脱敏诊断，包含响应中的会话 Cookie 名称、最近写入结果和 WebView 版本，不含账号、密码或 Cookie 值。普通网络自检的 HTTP 200 只能说明探测请求成功，不能说明登录响应已经发出或保存了会话 Cookie。
 
 密码登录或两步验证返回 `success` 并跳转邮箱验证页时，原生登录会继续到邮箱验证码表单；这一步不再被当成已经登录，也不会误报 Cookie 保存失败。密码页和两步验证页也提供独立的邮箱登录入口。发码使用站点的 `/api/email`（`mode=totp`），邮箱验证码提交到 `/api/account/emailSignIn`；支持发码冷却、验证失败重试，以及使用已经从网页收到的验证码。
+
+## 网络自检和论坛请求失败诊断
+
+Android 和 iOS 都可在「设置 → 网络 → 网络自检」探测论坛首页与更新源，并用右上角的「复制结果」分享报告。首页探测成功时，帖子详情或搜索仍可能被拒绝。
+
+帖子详情和帖子搜索的原生 GET 请求返回 HTTP 4xx/5xx 时，各保留最近一条脱敏记录，保存 7 天。成功访问或重启后仍可复制，也可在自检页面手动清除。记录包含 UTC 时间、去除查询参数后的地址、HTTP 状态、固定错误页标记、CF-Ray、回源耗时和可取得的连接信息。搜索词、Cookie 值、正文和任意响应头不会保存。记录保存在本机。
+
+iOS 记录失败时使用的网络实现。DoH/ECH 路径显示发出的已知 Cookie 名称，URLSession 路径显示请求发出前系统 Cookie 库中适用的名称。自检还显示检测时内置网页中的已知 Cookie 名称，便于和原生请求对照。`fog` 由帖子页脚本写入，`cf_clearance` 由 Cloudflare 在相应验证完成后签发。
+
+Cloudflare 的拦截页（WAF 规则的 Sorry, you have been blocked、1xxx Access denied）以 HTTP 403 返回且不带 `cf-mitigated` 头。它们和人机验证一样显示「需要验证」，主按钮在内置网页中打开被拒绝的地址，不再只给一个必然重复失败的「重试」；同样文案的 1015 限流页仍按 429 处理。
 
 ## 分支更新
 

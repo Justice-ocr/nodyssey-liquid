@@ -16,6 +16,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import platform.UIKit.UIViewController
 
@@ -79,6 +80,9 @@ object NodysseyApp {
     private val offlineScheduler = BgTaskOfflineScheduler(scope) { ensureContainer() }
     private val attendanceScheduler = BgTaskAttendanceScheduler(scope) { ensureContainer() }
     private val lotteryScheduler = BgTaskLotteryScheduler(scope) { ensureContainer().lotteryRepository }
+
+    /** Called first in `didFinishLaunchingWithOptions`, before anything reads the locale; see [narrowLaunchLanguage]. */
+    fun applyLaunchLanguage() = narrowLaunchLanguage()
 
     /**
      * Called from `AppDelegate.application(_:didFinishLaunchingWithOptions:)`, and it must be: iOS
@@ -165,9 +169,21 @@ object NodysseyApp {
         // On screen now: schedule the daily sweep and resume any queue a past run left behind — the
         // iOS counterpart of what the Android `NodysseyApp` does in `onCreate`.
         offlineScheduler.onLaunch()
+        scope.launch {
+            if (graph.settingsRepository.settings.first().updateCheckOnLaunch) {
+                graph.appUpdateRepository.checkOnLaunch()
+            }
+        }
         return controller
     }
 
     private fun imageLoader(context: PlatformContext, container: IosAppContainer): ImageLoader =
-        nodysseyImageLoader(context) { container.fetchForumImage(it) }
+        nodysseyImageLoader(
+            context = context,
+            dispatchers = container.dispatchers,
+            offlineFiles = IosOfflineFileStore.of(applicationSupportDirectory()),
+            imagesOnWifiOnly = container.settingsRepository.imagesOnWifiOnly,
+            scope = scope,
+            fetch = { container.fetchForumImage(it) },
+        )
 }

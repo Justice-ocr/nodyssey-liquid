@@ -12,13 +12,25 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.shadow.DropShadowPainter
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.node.requireGraphicsContext
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
@@ -30,8 +42,10 @@ import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.highlight.HighlightStyle
 import com.kyant.backdrop.isRenderEffectSupported
 import com.kyant.backdrop.isRuntimeShaderSupported
+import com.kyant.backdrop.shadow.Shadow as BackdropShadow
 
 /**
  * The three depths every screen is drawn at: the page, the cards on it, and what floats over both.
@@ -78,6 +92,11 @@ data class PlazaLayers(
     /** An outline for cards, where shadows cannot be drawn and tone cannot separate them (墨水屏). */
     val cardBorder: Color?,
     /**
+     * Crisp 0.5dp hairline for pure-white light surfaces where the page and cards share the same
+     * white tone. Separate from [cardBorder], which marks 墨水屏's 1dp solid outline.
+     */
+    val surfaceHairline: Color? = null,
+    /**
      * 毛玻璃 — whether navigation bars and floating chrome controls wear a translucent liquid-glass
      * gradient and a directional specular rim highlight. Reading cards and floors remain solid.
      */
@@ -86,6 +105,9 @@ data class PlazaLayers(
     val glassTint: Color = Color.Unspecified,
 )
 
+/** Hairline width for pure-white light surface contours; half of 墨水屏's 1dp outline. */
+internal val SurfaceHairlineWidth: Dp = 0.5.dp
+
 /**
  * [PlazaLayers.cardBorder] as the 1dp stroke a `Surface`, a chip or a `Card` takes — null wherever
  * there is no outline to draw, which is everywhere but 墨水屏.
@@ -93,11 +115,29 @@ data class PlazaLayers(
 val PlazaLayers.cardBorderStroke: BorderStroke?
     get() = cardBorder?.let { BorderStroke(1.dp, it) }
 
+/**
+ * Edge stroke for a card or header control: 墨水屏's 1dp [cardBorderStroke], or pure-white light's
+ * 0.5dp [PlazaLayers.surfaceHairline]; null where tonal contrast separates surfaces on its own.
+ */
+val PlazaLayers.cardOutlineStroke: BorderStroke?
+    get() = cardBorderStroke ?: surfaceHairline?.let { BorderStroke(SurfaceHairlineWidth, it) }
+
 /** [PlazaLayers.cardBorder] around a node that takes no border of its own; nothing where there is none. */
 fun Modifier.cardBorder(
     layers: PlazaLayers,
     shape: Shape,
 ): Modifier = layers.cardBorder?.let { border(1.dp, it, shape) } ?: this
+
+/** [cardOutlineStroke] as a [Modifier] for controls that take no `BorderStroke` parameter of their own. */
+fun Modifier.cardOutline(
+    layers: PlazaLayers,
+    shape: Shape,
+): Modifier =
+    when {
+        layers.cardBorder != null -> border(1.dp, layers.cardBorder, shape)
+        layers.surfaceHairline != null -> border(SurfaceHairlineWidth, layers.surfaceHairline, shape)
+        else -> this
+    }
 
 /**
  * Derives the layers from whichever scheme won — seed, character palette, system or 墨水屏 — so a
@@ -161,6 +201,7 @@ fun plazaLayers(
                 divider = scheme.outlineVariant,
                 shadows = true,
                 cardBorder = null,
+                surfaceHairline = PureWhiteSurfaceHairline,
                 frostedGlass = activeGlass,
                 glassTint = scheme.primary,
             )
@@ -194,12 +235,46 @@ val LocalPlazaLayers = staticCompositionLocalOf { plazaLayers(lightColorScheme()
  */
 private val ShadowInk = Color(0xFF172830)
 
+private val PureWhiteSurfaceHairline = ShadowInk.copy(alpha = 0.08f)
+
+private val CardContactShadow = Shadow(radius = 2.dp, color = ShadowInk, offset = DpOffset(0.dp, 1.dp), alpha = 0.045f)
+private val CardAmbientShadow = Shadow(radius = 16.dp, color = ShadowInk, offset = DpOffset(0.dp, 5.dp), alpha = 0.055f)
+
+private val ControlContactShadow = Shadow(radius = 1.5.dp, color = ShadowInk, offset = DpOffset(0.dp, 0.5.dp), alpha = 0.035f)
+private val ControlAmbientShadow = Shadow(radius = 8.dp, color = ShadowInk, offset = DpOffset(0.dp, 2.dp), alpha = 0.04f)
+
+private val TallCardFallbackStrokeWidth = 0.75.dp
+private val TallCardFallbackStrokeColor = ShadowInk.copy(alpha = 0.08f)
+
 /**
- * A card's shadow — two layers, a tight contact shadow and a wide soft one, because a single blur
- * either looks like a smudge (wide) or like a border (tight).
+ * Maximum padded mask dimension and area for offscreen [DropShadowPainter] rasterization.
  *
- * A plain function of [enabled] rather than a composable modifier: a caller reads
- * [PlazaLayers.shadows] once and passes it, which keeps this an ordinary chain of `dropShadow`s.
+ * A 40,000dp opening post at xxhdpi rasterizes past Android RecordingCanvas's 100MB bitmap limit.
+ * Bounding both dimension (safe under 8192px mobile GPU texture limits) and area (~8M px² ≈ 8MB
+ * Alpha8) keeps every normal card, grouped slice and header control on the soft two-layer painter
+ * while skipping offscreen rasterization for huge nodes.
+ */
+private const val MAX_DROP_SHADOW_DIMENSION_PX = 8_192f
+private const val MAX_DROP_SHADOW_AREA_PX = 8_000_000f
+
+internal fun canUseDropShadow(
+    widthPx: Float,
+    heightPx: Float,
+    maxBlurRadiusPx: Float,
+): Boolean {
+    if (widthPx <= 0f || heightPx <= 0f) return false
+    val padding = maxBlurRadiusPx.coerceAtLeast(0f) * 2f
+    val paddedWidth = widthPx + padding
+    val paddedHeight = heightPx + padding
+    return paddedWidth <= MAX_DROP_SHADOW_DIMENSION_PX &&
+        paddedHeight <= MAX_DROP_SHADOW_DIMENSION_PX &&
+        paddedWidth * paddedHeight <= MAX_DROP_SHADOW_AREA_PX
+}
+
+/**
+ * A card's shadow — two soft layers (tight contact + wide downward ambient) via Compose's
+ * [DropShadowPainter], automatically falling back to a zero-bitmap hairline contour on ultra-tall
+ * cards whose rasterized shadow mask would exceed Android's bitmap limit.
  */
 fun Modifier.cardShadow(
     shape: Shape,
@@ -208,10 +283,108 @@ fun Modifier.cardShadow(
     if (!enabled) {
         this
     } else {
-        this
-            .dropShadow(shape, Shadow(radius = 2.dp, color = ShadowInk, offset = DpOffset(0.dp, 1.dp), alpha = 0.05f))
-            .dropShadow(shape, Shadow(radius = 18.dp, color = ShadowInk, offset = DpOffset(0.dp, 6.dp), alpha = 0.06f))
+        this then LayeredDropShadowElement(shape = shape, contact = CardContactShadow, ambient = CardAmbientShadow)
     }
+
+/**
+ * Tighter, lighter two-layer shadow for compact controls sitting on the page (search pill, sort
+ * button, segmented tab thumb) so they read as crisp objects without casting a wide halo into
+ * nearby header chrome.
+ */
+fun Modifier.controlShadow(
+    shape: Shape,
+    enabled: Boolean,
+): Modifier =
+    if (!enabled) {
+        this
+    } else {
+        this then LayeredDropShadowElement(shape = shape, contact = ControlContactShadow, ambient = ControlAmbientShadow)
+    }
+
+private class LayeredDropShadowElement(
+    private val shape: Shape,
+    private val contact: Shadow,
+    private val ambient: Shadow,
+) : ModifierNodeElement<LayeredDropShadowNode>() {
+    override fun create(): LayeredDropShadowNode = LayeredDropShadowNode(shape, contact, ambient)
+
+    override fun update(node: LayeredDropShadowNode) {
+        node.update(shape, contact, ambient)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "layeredDropShadow"
+        properties["shape"] = shape
+        properties["contact"] = contact
+        properties["ambient"] = ambient
+    }
+
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (other is LayeredDropShadowElement && shape == other.shape && contact == other.contact && ambient == other.ambient)
+
+    override fun hashCode(): Int {
+        var result = shape.hashCode()
+        result = 31 * result + contact.hashCode()
+        result = 31 * result + ambient.hashCode()
+        return result
+    }
+}
+
+private class LayeredDropShadowNode(
+    private var shape: Shape,
+    private var contact: Shadow,
+    private var ambient: Shadow,
+) : Modifier.Node(),
+    DrawModifierNode {
+    private var contactPainter: DropShadowPainter? = null
+    private var ambientPainter: DropShadowPainter? = null
+
+    fun update(
+        shape: Shape,
+        contact: Shadow,
+        ambient: Shadow,
+    ) {
+        if (this.shape != shape || this.contact != contact || this.ambient != ambient) {
+            this.shape = shape
+            this.contact = contact
+            this.ambient = ambient
+            contactPainter = null
+            ambientPainter = null
+            invalidateDraw()
+        }
+    }
+
+    override fun onDetach() {
+        contactPainter = null
+        ambientPainter = null
+    }
+
+    override fun ContentDrawScope.draw() {
+        val maxRadiusPx =
+            maxOf(
+                contact.radius.toPx() + contact.spread.toPx(),
+                ambient.radius.toPx() + ambient.spread.toPx(),
+            )
+        if (canUseDropShadow(size.width, size.height, maxRadiusPx)) {
+            val shadowContext = requireGraphicsContext().shadowContext
+            val ambientDraw =
+                ambientPainter ?: shadowContext.createDropShadowPainter(shape, ambient).also { ambientPainter = it }
+            val contactDraw =
+                contactPainter ?: shadowContext.createDropShadowPainter(shape, contact).also { contactPainter = it }
+            with(ambientDraw) { draw(size) }
+            with(contactDraw) { draw(size) }
+        } else {
+            val outline = shape.createOutline(size, layoutDirection, this)
+            drawOutline(
+                outline = outline,
+                color = TallCardFallbackStrokeColor,
+                style = Stroke(width = TallCardFallbackStrokeWidth.toPx()),
+            )
+        }
+        drawContent()
+    }
+}
 
 /** One step above [cardShadow]: a FAB, a floating toolbar, a popup menu. */
 fun Modifier.floatShadow(
@@ -393,7 +566,9 @@ fun rememberLiquidGlassBackdrop(
  * active); a no-op otherwise.
  */
 fun Modifier.liquidGlassBackdropSource(backdrop: LayerBackdrop?): Modifier =
-    if (backdrop != null) this.layerBackdrop(backdrop) else this
+    // Backdrop 2.0.1 draws its children both to the screen and to the capture. Reuse the same
+    // display list for both draws, especially when the pager sits inside the navigation capture.
+    if (backdrop != null) layerBackdrop(backdrop).graphicsLayer() else this
 
 /**
  * Full-width frosted matte header backdrop for top app bars (covering the status bar and toolbar
@@ -427,6 +602,79 @@ fun Modifier.glassFrostedBar(
     }
 }
 
+/**
+ * Subtle hairline border for controls placed on top of opaque or frosted light/dark sheets (such as
+ * modal sheets and editor strips) where a pure-white specular rim would vanish on pure white.
+ */
+fun PlazaLayers.glassSheetRimBrush(darkTheme: Boolean): Brush =
+    if (darkTheme) {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.24f),
+                Color.White.copy(alpha = 0.06f),
+            ),
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.88f),
+                ShadowInk.copy(alpha = 0.11f),
+            ),
+        )
+    }
+
+/** [GlassRimWidth] stroke version of [glassSheetRimBrush] for sheet controls under [PlazaLayers.backdropGlass]. */
+fun PlazaLayers.glassSheetRimBorderStroke(darkTheme: Boolean): BorderStroke? =
+    if (backdropGlass) BorderStroke(GlassRimWidth, glassSheetRimBrush(darkTheme)) else cardBorderStroke
+
+/**
+ * Soft top-edge translucent glass fade for floating detail top bars: stays completely clear while
+ * [scrimAlpha] is zero so floating glass pills hover directly over content, and smoothly blurs and
+ * tints the top strip once a scrolled title appears.
+ */
+fun Modifier.glassFloatingTopBarScrim(
+    layers: PlazaLayers,
+    darkTheme: Boolean,
+    backdrop: Backdrop?,
+    baseColor: Color,
+    scrimAlpha: Float,
+): Modifier {
+    if (!layers.backdropGlass) return this
+    val edgeTint = if (darkTheme) lerp(baseColor, Color.Black, 0.20f) else lerp(baseColor, Color.White, 0.35f)
+    val clamped = scrimAlpha.coerceIn(0f, 1f)
+    if (clamped <= 0.01f) {
+        // At rest (no collapsed title), keep the toolbar clear and only protect status-bar legibility.
+        val statusFade = Brush.verticalGradient(
+            0f to edgeTint.copy(alpha = if (darkTheme) 0.56f else 0.52f),
+            0.48f to edgeTint.copy(alpha = if (darkTheme) 0.18f else 0.14f),
+            1f to Color.Transparent,
+        )
+        return this.background(statusFade)
+    }
+    val scrolledFade = Brush.verticalGradient(
+        0f to edgeTint.copy(alpha = (if (darkTheme) 0.78f else 0.76f) * clamped),
+        0.74f to edgeTint.copy(alpha = (if (darkTheme) 0.54f else 0.48f) * clamped),
+        1f to Color.Transparent,
+    )
+    return if (backdrop != null && isRenderEffectSupported()) {
+        this.drawBackdrop(
+            backdrop = backdrop,
+            shape = { RectangleShape },
+            effects = {
+                vibrancy()
+                blur((12.dp * clamped).coerceAtLeast(1.dp).toPx())
+            },
+            highlight = null,
+            shadow = null,
+            onDrawSurface = {
+                drawRect(scrolledFade)
+            },
+        )
+    } else {
+        this.background(scrolledFade)
+    }
+}
+
 /** Navigation carries the lens effect; small controls are quieter and notices favour readable text. */
 enum class GlassSurfaceStyle {
     Navigation,
@@ -434,16 +682,67 @@ enum class GlassSurfaceStyle {
     Notice,
 }
 
+/** Surface tint shared by the floating liquid-glass navigation bar and controls. */
+fun PlazaLayers.glassNavigationContainerColor(darkTheme: Boolean): Color =
+    glassSurfaceTint(darkTheme, GlassSurfaceStyle.Navigation)
+
+/**
+ * Specular rim highlight shared by [glassChromeSurface] and `LiquidGlassBottomTabs`.
+ * Dark themes use a steeper angular falloff and lower alpha so curved corners keep a faint
+ * glass glint without turning the whole perimeter into a harsh white wireframe over charcoal cards.
+ */
+fun glassSurfaceHighlight(
+    darkTheme: Boolean,
+    style: GlassSurfaceStyle,
+    alphaScale: Float = 1f,
+): Highlight =
+    when (style) {
+        GlassSurfaceStyle.Notice ->
+            Highlight(
+                width = 0.5.dp,
+                blurRadius = 0.25.dp,
+                alpha = (if (darkTheme) 0.16f else 0.24f) * alphaScale,
+            )
+
+        GlassSurfaceStyle.Navigation,
+        GlassSurfaceStyle.Control,
+        ->
+            if (darkTheme) {
+                val baseAlpha = if (style == GlassSurfaceStyle.Navigation) 0.38f else 0.32f
+                Highlight(
+                    width = 0.5.dp,
+                    blurRadius = 0.35.dp,
+                    alpha = baseAlpha * alphaScale,
+                    style = HighlightStyle.Default(
+                        color = Color.White.copy(alpha = 0.42f),
+                        angle = 45f,
+                        falloff = 2.4f,
+                    ),
+                )
+            } else {
+                Highlight(
+                    width = 0.5.dp,
+                    blurRadius = 0.25.dp,
+                    alpha = 0.85f * alphaScale,
+                    style = HighlightStyle.Default(
+                        color = Color.White.copy(alpha = 0.50f),
+                        angle = 45f,
+                        falloff = 1.4f,
+                    ),
+                )
+            }
+    }
+
 private fun PlazaLayers.glassSurfaceTint(darkTheme: Boolean, style: GlassSurfaceStyle): Color {
     val alpha = when (style) {
-        GlassSurfaceStyle.Navigation -> if (darkTheme) 0.40f else 0.38f
-        GlassSurfaceStyle.Control -> if (darkTheme) 0.44f else 0.40f
-        GlassSurfaceStyle.Notice -> if (darkTheme) 0.90f else 0.92f
+        GlassSurfaceStyle.Navigation -> if (darkTheme) 0.44f else 0.40f
+        GlassSurfaceStyle.Control -> if (darkTheme) 0.44f else 0.38f
+        GlassSurfaceStyle.Notice -> if (darkTheme) 0.88f else 0.90f
     }
     val color = when {
         style == GlassSurfaceStyle.Notice -> raised
-        darkTheme -> lerp(raised, Color.Black, 0.10f)
-        else -> lerp(card, Color.White, 0.45f)
+        darkTheme -> lerp(Color(0xFF121212), raised, 0.35f)
+        else -> lerp(Color(0xFFFAFAFA), raised, 0.35f)
     }
     return color.copy(alpha = alpha)
 }
@@ -451,7 +750,9 @@ private fun PlazaLayers.glassSurfaceTint(darkTheme: Boolean, style: GlassSurface
 /**
  * The same tint and elevation contract in live and static glass. Blur is available on Android 12;
  * lens effects need Android 13. Unsupported platforms and absent sources use an opaque material.
- * [surfaceTint] overrides the style's fill; [elevated] controls the shadow in both paths.
+ * [surfaceTint] overrides the style's fill; [hueTint] optionally shifts refracted background hues
+ * into the theme accent (Kyant `LiquidButton` recipe) for prominent action pills; [elevated]
+ * controls the punched-out shadow in live glass and the outer drop shadow in static fallback.
  */
 fun Modifier.glassChromeSurface(
     layers: PlazaLayers,
@@ -460,6 +761,7 @@ fun Modifier.glassChromeSurface(
     elevated: Boolean = true,
     backdrop: Backdrop? = null,
     surfaceTint: Color = Color.Unspecified,
+    hueTint: Color = Color.Unspecified,
     style: GlassSurfaceStyle = GlassSurfaceStyle.Control,
 ): Modifier {
     if (!layers.backdropGlass) {
@@ -475,26 +777,24 @@ fun Modifier.glassChromeSurface(
         } else {
             layers.glassSurfaceTint(darkTheme, style)
         }
-    val rimStrength = when (style) {
-        GlassSurfaceStyle.Navigation -> 0.75f
-        GlassSurfaceStyle.Control -> 0.60f
-        GlassSurfaceStyle.Notice -> 0.18f
-    }
-    val surface = if (elevated) {
-        dropShadow(
-            shape,
-            Shadow(
-                radius = if (style == GlassSurfaceStyle.Navigation) 18.dp else 12.dp,
-                color = ShadowInk,
-                offset = DpOffset(0.dp, 3.dp),
-                alpha = if (darkTheme) 0.06f else 0.10f,
-            ),
-        )
-    } else {
-        this
-    }
     return if (backdrop != null && isRenderEffectSupported()) {
-        surface.drawBackdrop(
+        val backdropShadow =
+            if (!elevated) {
+                null
+            } else if (style == GlassSurfaceStyle.Navigation) {
+                BackdropShadow(
+                    radius = 24.dp,
+                    offset = DpOffset(0.dp, 4.dp),
+                    color = Color.Black.copy(alpha = if (darkTheme) 0.28f else 0.11f),
+                )
+            } else {
+                BackdropShadow(
+                    radius = 18.dp,
+                    offset = DpOffset(0.dp, 3.dp),
+                    color = Color.Black.copy(alpha = if (darkTheme) 0.24f else 0.10f),
+                )
+            }
+        this.drawBackdrop(
             backdrop = backdrop,
             shape = { shape },
             effects = {
@@ -502,29 +802,47 @@ fun Modifier.glassChromeSurface(
                 blur(
                     when (style) {
                         GlassSurfaceStyle.Navigation -> 8.dp
-                        GlassSurfaceStyle.Control -> 6.dp
-                        GlassSurfaceStyle.Notice -> 14.dp
+                        GlassSurfaceStyle.Control -> 4.dp
+                        GlassSurfaceStyle.Notice -> 20.dp
                     }.toPx(),
                 )
                 if (isRuntimeShaderSupported() && style != GlassSurfaceStyle.Notice) {
                     val navigation = style == GlassSurfaceStyle.Navigation
                     lens(
-                        refractionHeight = (if (navigation) 12.dp else 6.dp).toPx(),
-                        refractionAmount = (if (navigation) 20.dp else 12.dp).toPx(),
-                        chromaticAberration = navigation,
+                        refractionHeight = (if (navigation) 24.dp else 12.dp).toPx(),
+                        refractionAmount = 24.dp.toPx(),
+                        depthEffect = true,
+                        chromaticAberration = false,
                     )
                 }
             },
-            highlight = { Highlight(alpha = rimStrength) },
-            shadow = null,
+            highlight = { glassSurfaceHighlight(darkTheme, style) },
+            shadow = backdropShadow?.let { s -> { s } },
             onDrawSurface = {
+                if (hueTint != Color.Unspecified) {
+                    drawRect(hueTint, blendMode = BlendMode.Hue)
+                }
                 drawRect(resolvedTint)
             },
         )
     } else {
-        surface
+        val fallbackShadow =
+            if (elevated) {
+                dropShadow(
+                    shape,
+                    Shadow(
+                        radius = if (style == GlassSurfaceStyle.Navigation) 18.dp else 12.dp,
+                        color = ShadowInk,
+                        offset = DpOffset(0.dp, 3.dp),
+                        alpha = if (darkTheme) 0.24f else 0.10f,
+                    ),
+                )
+            } else {
+                this
+            }
+        fallbackShadow
             .clip(shape)
             .background(layers.glassChromeBrush(darkTheme, resolvedTint), shape)
-            .border(GlassRimWidth, layers.glassRimBrush(darkTheme, rimStrength), shape)
+            .border(GlassRimWidth, layers.glassRimBrush(darkTheme, if (darkTheme) 0.72f else 0.65f), shape)
     }
 }

@@ -19,15 +19,12 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -58,7 +55,9 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.StardustEntry
 import io.github.nodyssey.data.StardustType
+import io.github.nodyssey.ui.common.FabOverlayBottomClearance
 import io.github.nodyssey.ui.common.NoLedgerEntriesState
+import io.github.nodyssey.ui.common.ReportOverlayBottomClearance
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.SpendConfirmDialog
 import io.github.nodyssey.ui.common.SpendDetail
@@ -66,7 +65,6 @@ import io.github.nodyssey.ui.common.siteErrorRecovery
 import io.github.nodyssey.ui.common.snackbarDuration
 import io.github.nodyssey.ui.postlist.toSiteError
 import io.github.nodyssey.ui.resources.Res
-import io.github.nodyssey.ui.resources.action_back
 import io.github.nodyssey.ui.resources.action_cancel
 import io.github.nodyssey.ui.resources.space_uid
 import io.github.nodyssey.ui.resources.spend_current_balance
@@ -108,10 +106,11 @@ import io.github.nodyssey.ui.resources.transfer_shortfall
 import io.github.nodyssey.ui.resources.transfer_title
 import io.github.plaza.core.TimeFormat
 import io.github.plaza.core.net.SiteError
+import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
-import io.github.plaza.designsys.component.OneHandTopAppBar
 import io.github.plaza.designsys.component.PlazaExtendedFab
+import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.component.TonalTag
@@ -135,6 +134,8 @@ fun StardustRoute(
     /** Clears a Cloudflare challenge on the ledger, then comes back to the transfer form. */
     onVerify: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** The member's own ledger page — null until the profile answers who they are. */
+    webPageUrl: String? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -157,7 +158,7 @@ fun StardustRoute(
                 duration =
                 (message as? StardustMessage.Failed)
                     ?.error
-                    ?.let { snackbarDuration(it) } ?: SnackbarDuration.Short,
+                    ?.let { snackbarDuration(it, hasAction = recovery != null) } ?: SnackbarDuration.Short,
             )
         viewModel.consumeMessage()
         if (result == SnackbarResult.ActionPerformed) recovery?.onClick?.invoke()
@@ -173,6 +174,7 @@ fun StardustRoute(
         onBack = onBack,
         onRetry = viewModel::refresh,
         onOpenBrowser = onOpenBrowser,
+        webPageUrl = webPageUrl,
         onSignIn = onSignIn,
         onVerify = onVerify,
         onOpenTransfer = viewModel::openTransfer,
@@ -228,26 +230,21 @@ fun StardustScreen(
     onDismissConfirm: () -> Unit,
     onConfirmTransfer: () -> Unit,
     modifier: Modifier = Modifier,
+    webPageUrl: String? = null,
 ) {
     val rows = entries.collectAsLazyPagingItems()
     // Collapsed to start with: when there are no rows yet, the balance card and a full-height status
     // card share a column that does not scroll, and under an open title the status card's 登录 / 重试
     // starts below the fold.
     val appBarState = rememberOneHandAppBarState(initiallyExpanded = false)
+    ReportOverlayBottomClearance(if (state.uid != null) FabOverlayBottomClearance else 0.dp)
     Scaffold(
         modifier = modifier.nestedScroll(appBarState.nestedScrollConnection),
         topBar = {
-            OneHandTopAppBar(
+            AdaptiveTopBar(
                 title = stringResource(Res.string.stardust_title),
                 state = appBarState,
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(Res.string.action_back),
-                        )
-                    }
-                },
+                onBack = onBack,
             )
         },
         snackbarHost = { PlazaSnackbarHost(snackbarHostState) },
@@ -271,6 +268,7 @@ fun StardustScreen(
             onOpenBrowser = onOpenBrowser,
             onSignIn = onSignIn,
             onVerify = onVerify,
+            webPageUrl = webPageUrl,
             modifier =
             Modifier
                 .padding(padding)
@@ -350,6 +348,7 @@ private fun StardustLedger(
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
     modifier: Modifier = Modifier,
+    webPageUrl: String? = null,
 ) {
     val refresh = rows.loadState.refresh
     // The profile error comes first because it is upstream of everything: without a uid the ledger was
@@ -372,6 +371,7 @@ private fun StardustLedger(
                         onOpenBrowser = onOpenBrowser,
                         onSignIn = onSignIn,
                         onVerify = onVerify,
+                        readablePageUrl = webPageUrl,
                         modifier = stateModifier,
                     )
 
@@ -586,6 +586,8 @@ private fun NumberField(
         lineLimits = TextFieldLineLimits.SingleLine,
         inputTransformation = digitsOnly(StardustViewModel.MAX_FIELD_LENGTH),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        shape = PlazaFieldDefaults.shape,
+        colors = PlazaFieldDefaults.colors(),
         modifier = Modifier.fillMaxWidth(),
     )
 }

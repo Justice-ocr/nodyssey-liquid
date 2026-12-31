@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,7 +24,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Badge
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
@@ -30,9 +31,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,6 +51,7 @@ import io.github.nodyssey.ui.common.PlazaSheet
 import io.github.nodyssey.ui.common.describedAsLoading
 import io.github.nodyssey.ui.common.shortMessage
 import io.github.nodyssey.ui.common.siteErrorRecovery
+import io.github.nodyssey.ui.composer.replySheetKeyboardPadding
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.messages_draft_preview
 import io.github.nodyssey.ui.resources.messages_empty
@@ -66,14 +70,18 @@ import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.PlazaExtendedFab
 import io.github.plaza.designsys.component.PlazaFieldDefaults
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.SectionLabel
 import io.github.plaza.designsys.component.UserAvatar
+import io.github.plaza.designsys.component.groupedListItemColors
 import io.github.plaza.designsys.component.listAvatarSize
+import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
+import io.github.plaza.designsys.theme.nativeControls
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -127,6 +135,7 @@ internal fun ConversationList(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 state = listState,
+                flingBehavior = rememberReadingFlingBehavior(),
                 contentPadding =
                 PaddingValues(
                     start = LayerPageGutter,
@@ -198,6 +207,8 @@ internal fun ConversationList(
     }
 }
 
+internal val LocalSelectedConversationUid = compositionLocalOf<Long?> { null }
+
 /**
  * One conversation, as one slice of its card (5b).
  *
@@ -215,9 +226,14 @@ private fun ConversationRow(
     draft: MessageDraft? = null,
 ) {
     val isUnread = conversation.unreadCount > 0
+    val selected = LocalSelectedConversationUid.current?.let { it == conversation.uid }
     GroupedListItem(
         first = first,
         last = last,
+        selected = selected,
+        colors = groupedListItemColors(
+            containerColor = if (selected == true) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        ),
         onClick = onClick,
         modifier = modifier,
         leadingContent = { ConversationAvatar(conversation) },
@@ -241,7 +257,7 @@ private fun ConversationRow(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     if (conversation.isSystem) {
-                        Icon(
+                        PlazaIcon(
                             PlazaIcons.PushPin,
                             contentDescription = stringResource(Res.string.messages_pinned),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -296,7 +312,7 @@ private fun ConversationAvatar(conversation: MessageConversation) {
                 .background(MaterialTheme.colorScheme.primaryContainer),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(PlazaIcons.Campaign, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            PlazaIcon(PlazaIcons.Campaign, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
         }
     } else {
         UserAvatar(url = conversation.avatarUrl, name = conversation.userName, size = CONVERSATION_AVATAR)
@@ -344,7 +360,14 @@ private fun NewConversationSheet(
         subtitle = stringResource(Res.string.messages_new_conversation_intro),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = Spacing.lg).padding(bottom = Spacing.xl),
+            modifier = Modifier
+                .padding(horizontal = Spacing.lg)
+                .padding(bottom = Spacing.xl)
+                .navigationBarsPadding()
+                // Only native iOS/iPad sheets need UIKit's keyboardLayoutGuide guard (to ignore
+                // iPad floating keyboards). Compose ModalBottomSheet fallback (including iPad e-ink)
+                // already consumes WindowInsets.ime, so using imePadding() avoids double padding.
+                .then(if (nativeControls) Modifier.replySheetKeyboardPadding() else Modifier.imePadding()),
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
             OutlinedTextField(

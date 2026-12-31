@@ -1,5 +1,9 @@
 package io.github.nodyssey
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -7,29 +11,43 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReusableContent
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.uikit.OnFocusBehavior
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.UIKitInteropInteractionMode
+import androidx.compose.ui.viewinterop.UIKitInteropProperties
+import androidx.compose.ui.viewinterop.UIKitView
 import androidx.compose.ui.window.ComposeUIViewController
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavEntry
@@ -41,8 +59,18 @@ import io.github.nodyssey.di.AppContainer
 import io.github.nodyssey.ui.assets.PendingAttendance
 import io.github.nodyssey.ui.common.ClipboardPost
 import io.github.nodyssey.ui.common.IosClipboardPostReader
+import io.github.nodyssey.ui.common.ListFabCentreAboveSafeArea
+import io.github.nodyssey.ui.common.LocalBottomBarSafeAreaOverlap
+import io.github.nodyssey.ui.common.LocalFixedBottomBarHeight
+import io.github.nodyssey.ui.common.LocalIosPad
+import io.github.nodyssey.ui.common.LocalIosPadLandscape
+import io.github.nodyssey.ui.common.LocalIosPadSqueezing
 import io.github.nodyssey.ui.common.LocalOpenNetworkCheck
+import io.github.nodyssey.ui.common.LocalOverlayBottomClearance
+import io.github.nodyssey.ui.common.OverlayBottomClearanceState
+import io.github.nodyssey.ui.common.bottomBarInset
 import io.github.nodyssey.ui.common.clipboardPostToOffer
+import io.github.nodyssey.ui.common.iosPadReadableWidthSpec
 import io.github.nodyssey.ui.compare.LocalOpenReportCompare
 import io.github.nodyssey.ui.composer.PendingComposerShare
 import io.github.nodyssey.ui.navigation.PaneGroup
@@ -51,6 +79,7 @@ import io.github.nodyssey.ui.navigation.StackMirror
 import io.github.nodyssey.ui.navigation.TopLevelDestination
 import io.github.nodyssey.ui.navigation.WindowLayoutDispatcher
 import io.github.nodyssey.ui.navigation.paneGroups
+import io.github.nodyssey.ui.navigation.resolvesIosListDetail
 import io.github.nodyssey.ui.notifications.NotificationsViewModel
 import io.github.nodyssey.ui.onboarding.OnboardingScreen
 import io.github.nodyssey.ui.postlist.HomeFeedStates
@@ -61,15 +90,23 @@ import io.github.nodyssey.ui.resources.about_site
 import io.github.nodyssey.ui.resources.app_name
 import io.github.nodyssey.ui.resources.clipboard_post_open
 import io.github.nodyssey.ui.resources.clipboard_post_prompt
+import io.github.nodyssey.ui.settings.UpdateReminderDialog
+import io.github.nodyssey.ui.settings.UpdateReminderViewModel
 import io.github.nodyssey.ui.settings.rememberAppLinkHandlingEnabled
 import io.github.nodyssey.ui.settings.rememberAppLinkSettingsLauncher
+import io.github.nodyssey.ui.sticker.LocalStickerNavigation
 import io.github.plaza.core.runCatchingExceptCancellation
+import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.theme.LocalOneHandMode
 import io.github.plaza.designsys.theme.LocalOneHandModeAvailable
 import io.github.plaza.designsys.theme.LocalPlazaLayers
+import io.github.plaza.designsys.theme.LocalReadableWidthSpec
+import io.github.plaza.designsys.theme.nativeGlassAvailable
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCSignatureOverride
+import kotlinx.cinterop.readValue
 import kotlinx.cinterop.useContents
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -80,14 +117,22 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
+import platform.CoreGraphics.CGRectZero
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSSelectorFromString
 import platform.Foundation.NSURL
+import platform.QuartzCore.CAMediaTimingFunction
+import platform.QuartzCore.CATransition
+import platform.QuartzCore.kCAMediaTimingFunctionEaseInEaseOut
+import platform.QuartzCore.kCATransitionFade
+import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
+import platform.UIKit.UIColor
 import platform.UIKit.UIDevice
 import platform.UIKit.UIGestureRecognizer
 import platform.UIKit.UIGestureRecognizerDelegateProtocol
@@ -95,12 +140,17 @@ import platform.UIKit.UIImage
 import platform.UIKit.UIModalPresentationFullScreen
 import platform.UIKit.UINavigationController
 import platform.UIKit.UINavigationControllerDelegateProtocol
+import platform.UIKit.UITabBarAppearance
 import platform.UIKit.UITabBarController
 import platform.UIKit.UITabBarControllerDelegateProtocol
 import platform.UIKit.UITabBarItem
 import platform.UIKit.UIUserInterfaceIdiomPad
 import platform.UIKit.UIUserInterfaceStyle
+import platform.UIKit.UIView
+import platform.UIKit.UIViewAnimationOptionCurveEaseOut
+import platform.UIKit.UIViewAnimationOptionTransitionCrossDissolve
 import platform.UIKit.UIViewController
+import platform.UIKit.accessibilityElementsHidden
 import platform.UIKit.addChildViewController
 import platform.UIKit.didMoveToParentViewController
 import platform.UIKit.hidesBottomBarWhenPushed
@@ -111,15 +161,13 @@ import platform.UIKit.transitionCoordinator
 import platform.UIKit.willMoveToParentViewController
 import platform.darwin.NSObject
 import kotlin.coroutines.resume
+import kotlin.math.PI
 
 /**
- * The iOS app: a system tab bar and a system navigation stack per tab, with one Compose screen in
- * each pushed controller.
- *
- * What this buys over the single `ComposeUIViewController` the app used to be is everything iOS
- * draws for a native app and Compose can only imitate — the Liquid Glass tab bar, the push and pop
- * transitions, the edge swipe and iOS 26's swipe-anywhere back, all of it behaving the way every
- * other app on the phone does.
+ * The iOS app: one system navigation stack per tab, with one Compose screen in each pushed
+ * controller. UIKit owns push/pop transitions, the edge swipe and iOS 26's swipe-anywhere back.
+ * UIKit also lays out the system tabs on older iOS versions and regular-width iPads. Floating
+ * tabs live inside each root page and share a user-selected baseline with the thread actions.
  *
  * **The back stacks are still the truth.** Every screen navigates the way it does on Android, with
  * `backStack.add` and `removeLastOrNull` on the [NavBackStack] its entry was built against — no entry
@@ -158,11 +206,12 @@ suspend fun nativeShellViewController(container: AppContainer): UIViewController
 @OptIn(ExperimentalForeignApi::class)
 private class AccountNativeHost(
     private val container: AppContainer,
-    private val settings: UserSettings,
+    initialSettings: UserSettings,
     private val strings: ShellStrings,
 ) {
     val root = UIViewController()
     private val scope = MainScope()
+    private var currentSettings = initialSettings
     private var shell: NativeShell? = null
     private var child: UIViewController? = null
     private var identity: Any? = null
@@ -171,15 +220,22 @@ private class AccountNativeHost(
     init {
         val accounts = container.accountRepository
         if (accounts == null) {
-            val next = NativeShell(container, settings, strings)
+            val next = NativeShell(container, currentSettings, strings)
             shell = next
             replace(next.root)
         } else {
             scope.launch {
+                container.settingsRepository.settings.collect { currentSettings = it }
+            }
+            scope.launch {
                 accounts.state.collect { state ->
                     if (!state.ready || state.busy) {
                         if (shell != null || child == null) {
-                            replace(ComposeUIViewController { NodysseySiteSwitchPlaceholder(container, settings) })
+                            val placeholderContainer = container
+                            val settings = currentSettings
+                            val placeholder = ComposeUIViewController { NodysseySiteSwitchPlaceholder(placeholderContainer, settings) }
+                            placeholder.overrideUserInterfaceStyle = settings.nativeInterfaceStyle()
+                            replace(placeholder)
                             shell?.awaitTransitions()
                             shell?.close()
                             shell = null
@@ -195,7 +251,7 @@ private class AccountNativeHost(
                             if (latest.busy || Triple(latest.navigationKey, latest.adding, latest.revision) != nextIdentity) return@collect
                             shell?.close()
                             detach?.invoke()
-                            val next = NativeShell(container, settings, strings)
+                            val next = NativeShell(container, currentSettings, strings)
                             shell = next
                             identity = nextIdentity
                             replace(next.root)
@@ -208,18 +264,39 @@ private class AccountNativeHost(
     }
 
     private fun replace(next: UIViewController) {
-        child?.let { previous ->
-            previous.willMoveToParentViewController(null)
-            previous.view.removeFromSuperview()
-            previous.removeFromParentViewController()
+        val parent = root
+        val previous = child
+        val mount = {
+            previous?.let {
+                it.willMoveToParentViewController(null)
+                it.view.removeFromSuperview()
+                it.removeFromParentViewController()
+            }
+            parent.addChildViewController(next)
+            next.view.setFrame(parent.view.bounds)
+            next.view.autoresizingMask = platform.UIKit.UIViewAutoresizingFlexibleWidth or platform.UIKit.UIViewAutoresizingFlexibleHeight
+            parent.view.addSubview(next.view)
+            next.didMoveToParentViewController(parent)
         }
-        root.addChildViewController(next)
-        next.view.setFrame(root.view.bounds)
-        next.view.autoresizingMask = platform.UIKit.UIViewAutoresizingFlexibleWidth or platform.UIKit.UIViewAutoresizingFlexibleHeight
-        root.view.addSubview(next.view)
-        next.didMoveToParentViewController(root)
+        if (previous != null && !UIAccessibilityIsReduceMotionEnabled()) {
+            UIView.transitionWithView(
+                parent.view,
+                duration = 0.2,
+                options = UIViewAnimationOptionTransitionCrossDissolve,
+                animations = mount,
+                completion = null,
+            )
+        } else {
+            mount()
+        }
         child = next
     }
+}
+
+private fun UserSettings.nativeInterfaceStyle(): UIUserInterfaceStyle = when {
+    einkMode || themeMode == ThemeMode.LIGHT -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
+    themeMode == ThemeMode.DARK -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
+    else -> UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
 }
 
 private class ShellStrings(
@@ -233,12 +310,12 @@ private class ShellStrings(
 private class NativeShell(
     private val container: AppContainer,
     initialSettings: UserSettings,
-    strings: ShellStrings,
+    private val strings: ShellStrings,
 ) {
     private val scope = MainScope()
 
     /** The newest settings, so a screen pushed later starts in today's colours rather than launch's. */
-    private var settings: UserSettings = initialSettings
+    private var settings: UserSettings by mutableStateOf(initialSettings)
 
     /**
      * What `MainNavigation` keeps in its own composition, kept here because no composition here
@@ -248,6 +325,8 @@ private class NativeShell(
     private val shellStore = ViewModelStore()
     private val notificationsViewModel: NotificationsViewModel =
         ViewModelProvider.create(shellStore, NotificationsViewModel.factory(container))[NotificationsViewModel::class]
+    private val updateReminderViewModel: UpdateReminderViewModel =
+        ViewModelProvider.create(shellStore, UpdateReminderViewModel.factory(container))[UpdateReminderViewModel::class]
     private val homeFeedStates = HomeFeedStates()
     private val pendingComposerShare = PendingComposerShare()
     private val pendingAttendance = PendingAttendance()
@@ -256,17 +335,26 @@ private class NativeShell(
 
     private val stacks: Map<TopLevelDestination, NavBackStack<NavKey>> =
         TopLevelDestination.entries.associateWith { destination ->
-            NavBackStack<NavKey>(destination.key).apply {
-                val accounts = container.accountRepository?.state?.value
-                if (destination == TopLevelDestination.PROFILE) {
-                    if (accounts?.adding == true || (accounts?.revision ?: 0) > 0) add(AccountsKey)
-                    if (accounts?.adding == true) add(SignInKey)
-                }
+            if (destination == TopLevelDestination.PROFILE) {
+                NavBackStack(*accountProfileInitialKeys(container.accountRepository?.state?.value).toTypedArray())
+            } else {
+                NavBackStack<NavKey>(destination.key)
             }
         }
 
     private var listDetailExpanded by mutableStateOf(false)
-    val root: UITabBarController = ShellTabBarController(onWidth = ::onWindowWidth)
+    private var windowLandscape by mutableStateOf<Boolean?>(null)
+    private var windowWidth = 0.0
+    private var windowHeight = 0.0
+
+    // The system tab bar's height, measured after layout; the reading controls share its band.
+    private var fixedBottomBarHeight by mutableStateOf<Dp?>(49.dp)
+
+    // UIKit's own tab bar on every iOS version, iOS 26's liquid glass included. Its position is the
+    // system's, which is why iOS offers no 底部栏位置 setting (see ThemeSettingsScreen).
+    private val systemTabs = ShellTabBarController(onLayout = ::onSystemTabLayout)
+    val root: UIViewController = systemTabs
+    private var selectedTab = TopLevelDestination.HOME
 
     private val navigationControllers: Map<TopLevelDestination, UINavigationController> =
         TopLevelDestination.entries.associateWith { destination ->
@@ -302,12 +390,15 @@ private class NativeShell(
             homeReselectRequests = { homeReselectRequests },
             notificationsScrollToTopRequests = { notificationsScrollToTopRequests },
             isListDetailExpanded = { listDetailExpanded },
+            sharedThreadTransitions = { false },
             onTabBarHiddenByScroll = {},
             selectTab = ::selectTab,
             scope = scope,
             pendingComposerShare = pendingComposerShare,
             pendingAttendance = pendingAttendance,
         )
+
+    private val stickerNavigation = stacks.mapValues { (_, stack) -> stack.stickerNavigation() }
 
     private val providers: Map<TopLevelDestination, (NavKey) -> NavEntry<NavKey>> =
         TopLevelDestination.entries.associateWith { destinationProvider(stacks.getValue(it), dependencies) }
@@ -344,6 +435,9 @@ private class NativeShell(
      */
     private var syncing = false
 
+    /** The root-pane squeeze still playing, if any; see [PaneSqueezeRequest]. */
+    private var activeSqueeze: Pair<Page, PaneSqueezeRequest>? = null
+
     // UIKit holds delegates weakly; these fields are what keeps them alive.
     private val tabBarDelegate = TabBarDelegate()
     private val navigationDelegates = TopLevelDestination.entries.associateWith { NavigationDelegate(it) }
@@ -351,7 +445,7 @@ private class NativeShell(
     private var foregroundObserver: Any? = null
     private var clipboardCheckJob: Job? = null
     private var clipboardOffer by mutableStateOf<ClipboardPost?>(null)
-    private var activePage by mutableStateOf<Page?>(null)
+    private var activePageState by mutableStateOf<PageState?>(null)
     private var closed = false
 
     suspend fun awaitTransitions() {
@@ -368,6 +462,7 @@ private class NativeShell(
     fun close() {
         if (closed) return
         closed = true
+        finishSqueeze()
         scope.cancel()
         foregroundObserver?.let { NSNotificationCenter.defaultCenter.removeObserver(it) }
         splits.values.forEach { pairs ->
@@ -381,6 +476,7 @@ private class NativeShell(
     }
 
     init {
+        root.overrideUserInterfaceStyle = initialSettings.nativeInterfaceStyle()
         scope.launch {
             container.sessionRepository.state.collectLatest { session ->
                 container.postRepository.reconcileSession(session.isSignedIn, session.fingerprint)
@@ -401,8 +497,8 @@ private class NativeShell(
                 }
             }
         }
-        root.delegate = tabBarDelegate
-        root.setViewControllers(TopLevelDestination.entries.map { navigationControllers.getValue(it) }, animated = false)
+        systemTabs.delegate = tabBarDelegate
+        systemTabs.setViewControllers(TopLevelDestination.entries.map { navigationControllers.getValue(it) }, animated = false)
         TopLevelDestination.entries.forEach { destination ->
             val navigationController = navigationControllers.getValue(destination)
             navigationController.delegate = navigationDelegates.getValue(destination)
@@ -429,15 +525,41 @@ private class NativeShell(
         }
         observeSettings()
         observeNotifications()
-        container.accountRepository?.state?.value?.let { accounts ->
-            if (accounts.adding || accounts.revision > 0) selectTab(TopLevelDestination.PROFILE)
+        if (shouldOpenProfileTabOnAccountChange(container.accountRepository?.state?.value)) {
+            selectTab(TopLevelDestination.PROFILE)
         }
         refreshActivePage()
         checkClipboardPost()
     }
 
+    /**
+     * Compose-observed state for a [Page], kept separate from [Page.controller] so the controller's
+     * Compose lambda never retains its own `UIViewController` across the ObjC/Kotlin boundary.
+     */
+    private class PageState {
+        /**
+         * Temporary width in UIKit points while a root-pane squeeze animates in Compose's layout
+         * phase so the backing UIView / CAMetalLayer keeps a fixed width. [Double.NaN] at rest.
+         */
+        var squeezeWidthPt by mutableDoubleStateOf(Double.NaN)
+
+        /** Active Compose-clock squeeze hosted on this page, if any. */
+        var squeezeRequest by mutableStateOf<PaneSqueezeRequest?>(null)
+
+        /** Whether this page is currently hosted inside a side-by-side [Split] rather than full-window. */
+        var inSplit by mutableStateOf(false)
+
+        /** Set once the page has left its navigation stack so its Compose tree and UIKitViews tear down. */
+        var released by mutableStateOf(false)
+    }
+
     /** One screen: a Compose controller showing [key]'s entry, and the view models it owns. */
-    private class Page(val key: NavKey, val controller: UIViewController, val owner: PageOwner)
+    private class Page(
+        val key: NavKey,
+        val controller: UIViewController,
+        val owner: PageOwner,
+        val state: PageState,
+    )
 
     private class PageOwner : ViewModelStoreOwner {
         override val viewModelStore = ViewModelStore()
@@ -447,7 +569,7 @@ private class NativeShell(
         val stack = stacks.getValue(destination)
         val entry = providers.getValue(destination)(key)
         val owner = PageOwner()
-        lateinit var page: Page
+        val state = PageState()
         val controller =
             ComposeUIViewController(
                 configure = {
@@ -456,38 +578,93 @@ private class NativeShell(
                     if (key.makesRoomForKeyboard()) onFocusBehavior = OnFocusBehavior.DoNothing
                 },
             ) {
-                NodysseyChrome(container, settings) {
-                    DeviceLocals {
-                        CompositionLocalProvider(
-                            // The page's own store rather than the controller's default one, so that a
-                            // view model lives exactly as long as its entry is on the stack — see
-                            // [flushReleases] — and not as long as UIKit keeps the controller around.
-                            LocalViewModelStoreOwner provides owner,
-                            // 网络自检 from any screen's network-error state — see [LocalOpenNetworkCheck].
-                            LocalOpenNetworkCheck provides { stack.add(NetworkCheckKey) },
-                            // 测评对比 from any report card's 对比 (n), onto this page's tab.
-                            LocalOpenReportCompare provides { stack.add(ReportCompareKey) },
-                        ) {
-                            Box(Modifier.fillMaxSize()) {
-                                entry.Content()
-                                ClipboardPostSnackbarOverlay(
-                                    active = activePage == page,
-                                    offer = clipboardOffer,
-                                    onHandled = ::handleClipboardOffer,
-                                )
+                if (!state.released) {
+                    NodysseyChrome(container, settings) {
+                        DeviceLocals(fixedBottomBarHeight, windowLandscape, inSplit = state.inSplit) {
+                            val overlayBottomClearance = remember { OverlayBottomClearanceState() }
+                            CompositionLocalProvider(
+                                // The page's own store rather than the controller's default one, so that a
+                                // view model lives exactly as long as its entry is on the stack — see
+                                // [flushReleases] — and not as long as UIKit keeps the controller around.
+                                LocalViewModelStoreOwner provides owner,
+                                // 网络自检 from any screen's network-error state — see [LocalOpenNetworkCheck].
+                                LocalOpenNetworkCheck provides { stack.add(NetworkCheckKey) },
+                                // 测评对比 from any report card's 对比 (n), onto this page's tab.
+                                LocalOpenReportCompare provides { stack.add(ReportCompareKey) },
+                                LocalStickerNavigation provides stickerNavigation.getValue(destination),
+                                // Read during TabScaffold layout so narrow-gutter interpolation only runs mid-squeeze.
+                                LocalIosPadSqueezing provides { !state.squeezeWidthPt.isNaN() },
+                                // Bottom floating chrome reported by this page so the clipboard notice clears it.
+                                LocalOverlayBottomClearance provides overlayBottomClearance,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .layout { measurable, constraints ->
+                                            val squeezeWidth = state.squeezeWidthPt
+                                            val targetWidth =
+                                                if (!squeezeWidth.isNaN()) {
+                                                    squeezeWidth.dp.roundToPx().coerceIn(0, constraints.maxWidth)
+                                                } else {
+                                                    constraints.maxWidth
+                                                }
+                                            val placeable =
+                                                measurable.measure(
+                                                    constraints.copy(minWidth = targetWidth, maxWidth = targetWidth),
+                                                )
+                                            layout(constraints.maxWidth, constraints.maxHeight) {
+                                                placeable.placeRelative(0, 0)
+                                            }
+                                        },
+                                ) {
+                                    // The system tab bar's selected item wears the app's accent, which only
+                                    // the composed theme knows (seed colours, dynamic colour).
+                                    val accent = MaterialTheme.colorScheme.primary
+                                    SideEffect {
+                                        if (activePageState === state) {
+                                            systemTabs.tabBar.tintColor = UIColor.colorWithRed(
+                                                accent.red.toDouble(),
+                                                accent.green.toDouble(),
+                                                accent.blue.toDouble(),
+                                                accent.alpha.toDouble(),
+                                            )
+                                        }
+                                    }
+                                    entry.Content()
+                                    PaneSqueezeRunner(state)
+                                    ClipboardPostSnackbarOverlay(
+                                        modifier = Modifier,
+                                        active = activePageState === state,
+                                        offer = clipboardOffer,
+                                        bottomClearance = overlayBottomClearance,
+                                        onHandled = ::handleClipboardOffer,
+                                    )
+                                    val reminder by updateReminderViewModel.launchReminder.collectAsStateWithLifecycle()
+                                    if (activePageState === state && settings.onboardingSeen && onboarding == null) {
+                                        reminder?.let { release ->
+                                            UpdateReminderDialog(
+                                                release = release,
+                                                onDownload = {
+                                                    updateReminderViewModel.acceptReminder()
+                                                    SafariUriHandler.openUri(release.htmlUrl)
+                                                },
+                                                onPostpone = updateReminderViewModel::postponeReminder,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        page = Page(key, controller, owner)
-        return page
+        return Page(key, controller, owner, state)
     }
 
     /**
      * Hands [destination]'s navigation controller the screens its stack now calls for.
      *
-     * [relayout] is a change of window width rather than of the stack: the same pages, grouped
+     * [relayout] is a change of window size rather than of the stack: the same pages, grouped
      * again without a navigation animation. It must still wait for UIKit's transition: a rotation
      * animates the existing Compose scenes, which cannot be moved to another container mid-flight.
      */
@@ -518,15 +695,130 @@ private class NativeShell(
         deferredSyncs.remove(destination)
         val mirror = mirrors.getValue(destination)
         val keys = stacks.getValue(destination).toList()
-        val pages = mirror.reconcile(keys) ?: if (needsRelayout) mirror.views else return
+        // The regrouped layout is read before reconcile: a collapse defers the UIKit swap until
+        // the squeeze has played out, and reconcile must not run before the pair is swapped for real.
         val layout = paneGroups(keys, listDetailExpanded, ::paneKindOf)
         val onScreen = navigationController.view.window != null
-        val animated = onScreen && !needsRelayout
+        // The tab's list controller moves between navigation stacks when the first detail opens or
+        // closes. As on resize, UIKit must finish that transfer before drawing the reused page, so
+        // the regroup itself stays instant — [PaneSqueeze] plays the motion inside the pair, the
+        // list re-laying out at each intermediate width as the detail pushes it from the right.
+        val previousLayout = groups.getValue(destination)
+        val wasRootSplit = previousLayout.firstOrNull() is PaneGroup.Split
+        val isRootSplit = layout.firstOrNull() is PaneGroup.Split
+        val animated = onScreen && !needsRelayout && wasRootSplit == isRootSplit
+        val currentRootSplit =
+            splits.values.firstOrNull { it.controller == navigationController.viewControllers.firstOrNull() }
+        val activeForTab = activeSqueeze?.second?.takeIf { it.destination == destination }
+        // Keep the current in-flight offset when reversing or retargeting an active root squeeze
+        // on this tab so rapid open -> back -> open transitions smoothly reverse in place instead
+        // of snapping off-screen or short-circuiting when mirror.reconcile returns null.
+        val canReverseInPlace =
+            activeForTab != null &&
+                onScreen &&
+                !needsRelayout &&
+                wasRootSplit &&
+                currentRootSplit != null &&
+                !UIAccessibilityIsReduceMotionEnabled()
+        val interruptedOffset =
+            if (canReverseInPlace) {
+                val offset = currentRootSplit.controller.detailsOffset
+                cancelSqueezeInPlace()
+                offset
+            } else {
+                if (activeForTab != null || needsRelayout) finishSqueeze()
+                null
+            }
+        if (
+            onScreen && !needsRelayout && wasRootSplit && !isRootSplit &&
+            !UIAccessibilityIsReduceMotionEnabled()
+        ) {
+            // Closing the pair plays first: the details slide off the right edge while the list
+            // widens back in Compose's layout pass over a fixed full-width Metal surface. The
+            // actual UIKit swap happens on a second pass where the pair is already fully open.
+            val startOffset =
+                when {
+                    interruptedOffset != null -> interruptedOffset
+                    currentRootSplit != null && !currentRootSplit.controller.isSqueezing && currentRootSplit.controller.detailsOffset == 0.0 -> 0.0
+                    else -> null
+                }
+            if (currentRootSplit != null && startOffset != null) {
+                val fullOpenOffset = currentRootSplit.controller.fullyOpenOffset
+                if (fullOpenOffset > startOffset) {
+                    val listPage = currentRootSplit.list
+                    // Constrain Compose before expanding the UIView once behind the opaque
+                    // details pane, avoiding per-frame Metal resizes.
+                    listPage.state.squeezeWidthPt = LIST_PANE_WIDTH + startOffset
+                    currentRootSplit.controller.beginSqueeze(offset = startOffset, layoutNow = !currentRootSplit.controller.isSqueezing)
+                    lateinit var request: PaneSqueezeRequest
+                    request =
+                        PaneSqueezeRequest(
+                            destination = destination,
+                            from = startOffset,
+                            to = fullOpenOffset,
+                            isClosing = true,
+                            onTick = { offset ->
+                                listPage.state.squeezeWidthPt = LIST_PANE_WIDTH + offset
+                            },
+                            onPresent = { offset ->
+                                currentRootSplit.controller.updateSqueezeOffset(offset.coerceIn(0.0, fullOpenOffset))
+                            },
+                            onEnd = {
+                                if (activeSqueeze?.second === request) activeSqueeze = null
+                                currentRootSplit.controller.updateSqueezeOffset(fullOpenOffset)
+                                listPage.state.squeezeWidthPt = Double.NaN
+                                sync(destination)
+                            },
+                            onCancel = {
+                                currentRootSplit.controller.updateSqueezeOffset(fullOpenOffset)
+                                listPage.state.squeezeWidthPt = Double.NaN
+                            },
+                        )
+                    startSqueeze(listPage, request)
+                    return
+                }
+            }
+        }
+        // Read the outgoing key before reconcile releases a popped search page.
+        val searchTransition =
+            animated && previousLayout.lastOrNull() is PaneGroup.Single && layout.lastOrNull() is PaneGroup.Single &&
+                (
+                    (layout.size > previousLayout.size && keys.last() is SearchKey) ||
+                        (layout.size < previousLayout.size && mirror.views.last().key is SearchKey)
+                    )
+        val reconciled = mirror.reconcile(keys)
+        if (reconciled == null && !needsRelayout) {
+            // Re-opening the same detail during a closing squeeze leaves mirror.keys unchanged, so
+            // reconcile returns null even though the split is still offset toward the right edge.
+            if (isRootSplit && currentRootSplit != null && (currentRootSplit.controller.isSqueezing || currentRootSplit.controller.detailsOffset != 0.0)) {
+                val listPage = currentRootSplit.list
+                val resumeFrom = interruptedOffset ?: currentRootSplit.controller.detailsOffset
+                if (onScreen && resumeFrom > 0.0 && !UIAccessibilityIsReduceMotionEnabled()) {
+                    listPage.state.squeezeWidthPt = LIST_PANE_WIDTH + resumeFrom
+                    currentRootSplit.controller.beginSqueeze(offset = resumeFrom, layoutNow = !currentRootSplit.controller.isSqueezing)
+                    startOpeningSqueeze(destination, listPage, currentRootSplit, resumeFrom)
+                } else {
+                    listPage.state.squeezeWidthPt = Double.NaN
+                    currentRootSplit.controller.endSqueeze()
+                }
+            }
+            return
+        }
+        val pages = reconciled ?: mirror.views
+        val openingRootSplit =
+            onScreen && !needsRelayout && !wasRootSplit && isRootSplit && !UIAccessibilityIsReduceMotionEnabled()
+        val openingOffset =
+            if (openingRootSplit) {
+                navigationController.view.bounds.useContents { (size.width - LIST_PANE_WIDTH).coerceAtLeast(0.0) }
+            } else {
+                0.0
+            }
 
         syncing = true
         try {
             groups[destination] = layout
             drawnExpanded[destination] = listDetailExpanded
+            updatePageSplitStates(pages, layout)
             // A page goes into its new container only once it has left the old one: UIKit will not
             // give a controller two parents. Pairs no longer drawn give their pages back first.
             val lists = layout.filterIsInstance<PaneGroup.Split>().map { pages[it.listIndex] }.toSet()
@@ -537,23 +829,82 @@ private class NativeShell(
                         // The tab bar belongs to the tab roots, as on Android: a thread or a settings
                         // page pushed over 首页 is full-screen.
                         is PaneGroup.Single ->
-                            pages[group.index].controller.also { it.hidesBottomBarWhenPushed = group.index > 0 }
+                            pages[group.index].controller.also {
+                                it.hidesBottomBarWhenPushed = group.index > 0
+                            }
 
                         // A pair keeps it, since the list it was opened from is still on screen.
                         is PaneGroup.Split ->
                             splits.getOrPut(pages[group.listIndex]) { Split(destination, pages[group.listIndex]) }.controller
                     }
                 }
-            navigationController.setViewControllers(controllers, animated = animated)
+            if (openingRootSplit && openingOffset > 0.0) {
+                // Enter squeeze mode before UIKit lays out the newly mounted pair so the reused
+                // list controller never shrinks to 360pt and back to full width on frame zero.
+                val rootGroup = layout.first() as PaneGroup.Split
+                val listPage = pages[rootGroup.listIndex]
+                val rootSplit = splits.getValue(listPage)
+                listPage.state.squeezeWidthPt = LIST_PANE_WIDTH + openingOffset
+                rootSplit.controller.beginSqueeze(offset = openingOffset)
+            }
+            if (navigationController.viewControllers != controllers) {
+                if (searchTransition) {
+                    if (!settings.einkMode && !UIAccessibilityIsReduceMotionEnabled()) {
+                        val fade = CATransition().apply {
+                            type = kCATransitionFade
+                            duration = 0.20
+                            timingFunction = CAMediaTimingFunction.functionWithName(kCAMediaTimingFunctionEaseInEaseOut)
+                        }
+                        navigationController.view.layer.addAnimation(fade, forKey = "searchFade")
+                    }
+                    navigationController.setViewControllers(controllers, animated = false)
+                } else {
+                    navigationController.setViewControllers(controllers, animated = animated)
+                }
+            }
             layout.filterIsInstance<PaneGroup.Split>().forEach { group ->
                 val details = pages.subList(group.listIndex + 1, group.listIndex + 1 + group.detailCount)
                 splits.getValue(pages[group.listIndex]).show(
                     details.map { it.controller.also { controller -> controller.hidesBottomBarWhenPushed = false } },
-                    animated = animated,
+                    animated = animated && interruptedOffset == null,
                 )
             }
         } finally {
             syncing = false
+        }
+        (layout.firstOrNull() as? PaneGroup.Split)?.let { group ->
+            val listPage = pages[group.listIndex]
+            val rootSplit = splits.getValue(listPage)
+            when {
+                openingRootSplit && openingOffset > 0.0 -> {
+                    // Lay out the pair once with details shifted off the right edge and list still
+                    // spanning the window, then start the Compose-clock spring from that width.
+                    navigationController.view.layoutIfNeeded()
+                    val from = rootSplit.controller.fullyOpenOffset
+                    if (from > 0.0) {
+                        rootSplit.controller.updateSqueezeOffset(from)
+                        listPage.state.squeezeWidthPt = LIST_PANE_WIDTH + from
+                        startOpeningSqueeze(destination, listPage, rootSplit, from)
+                    } else {
+                        listPage.state.squeezeWidthPt = Double.NaN
+                        rootSplit.controller.endSqueeze()
+                    }
+                }
+
+                interruptedOffset != null && interruptedOffset > 0.0 -> {
+                    // Another thread was selected while the split was mid-squeeze; slide cleanly
+                    // from the current offset back to resting width.
+                    listPage.state.squeezeWidthPt = LIST_PANE_WIDTH + interruptedOffset
+                    rootSplit.controller.beginSqueeze(offset = interruptedOffset, layoutNow = !rootSplit.controller.isSqueezing)
+                    startOpeningSqueeze(destination, listPage, rootSplit, interruptedOffset)
+                }
+
+                rootSplit.controller.isSqueezing || rootSplit.controller.detailsOffset != 0.0 -> {
+                    // A pair that stayed the root through an interrupted collapse returns to rest.
+                    listPage.state.squeezeWidthPt = Double.NaN
+                    rootSplit.controller.endSqueeze()
+                }
+            }
         }
         updateTabBar()
         refreshActivePage()
@@ -568,15 +919,25 @@ private class NativeShell(
      */
     @OptIn(ExperimentalForeignApi::class)
     private fun updateTabBar() {
-        if (!isPad || !root.respondsToSelector(NSSelectorFromString("setTabBarHidden:animated:"))) return
-        val destination = TopLevelDestination.entries.getOrNull(root.selectedIndex.toInt()) ?: return
-        val top = groups.getValue(destination).lastOrNull()
+        val tabs = systemTabs
+        if (!isPad || !tabs.respondsToSelector(NSSelectorFromString("setTabBarHidden:animated:"))) return
+        val top = groups.getValue(selectedTab).lastOrNull()
         val hidden = top is PaneGroup.Single && top.index > 0
-        if (root.tabBarHidden != hidden) root.setTabBarHidden(hidden, animated = root.view.window != null)
+        if (tabs.tabBarHidden != hidden) tabs.setTabBarHidden(hidden, animated = tabs.view.window != null)
     }
 
-    private fun onWindowWidth(width: Double) {
-        val expanded = isPad && width >= LIST_DETAIL_MIN_WIDTH
+    private fun onSystemTabLayout(width: Double, height: Double, bottomBarHeight: Double?) {
+        if (bottomBarHeight != null) fixedBottomBarHeight = bottomBarHeight.dp
+        if (width > 0.0 && height > 0.0) {
+            windowWidth = width
+            windowHeight = height
+            windowLandscape = width > height
+        }
+        refreshListDetailExpanded()
+    }
+
+    private fun refreshListDetailExpanded() {
+        val expanded = resolvesIosListDetail(isPad, windowWidth, windowHeight, settings.padLayoutMode)
         if (expanded == listDetailExpanded) return
         listDetailExpanded = expanded
         TopLevelDestination.entries.forEach { sync(it, relayout = true) }
@@ -596,7 +957,9 @@ private class NativeShell(
         val dropped = mirror.platformPopped(remaining, stack)
         if (dropped == 0) return
         // settle reconciles navigation deferred during the pop against these surviving pages.
-        groups[destination] = paneGroups(mirror.views.map { it.key }, drawnExpanded.getValue(destination), ::paneKindOf)
+        val updatedGroups = paneGroups(mirror.views.map { it.key }, drawnExpanded.getValue(destination), ::paneKindOf)
+        groups[destination] = updatedGroups
+        updatePageSplitStates(mirror.views, updatedGroups)
         val splits = splits.getValue(destination)
         val views = mirror.views.toSet()
         splits.keys.filter { it !in views }.forEach { splits.remove(it)?.empty() }
@@ -613,24 +976,29 @@ private class NativeShell(
         deferredSyncs.remove(destination)?.let { relayout -> sync(destination, relayout) }
     }
 
+    /** Built outside [Split] so its Compose lambda does not retain [Split] across ObjC/Kotlin. */
+    private fun emptyDetailPlaceholder(listKey: NavKey): UIViewController {
+        val text = emptyDetailTextOf(listKey)
+        return ComposeUIViewController {
+            NodysseyChrome(container, settings) {
+                DeviceLocals(fixedBottomBarHeight, windowLandscape, inSplit = true) {
+                    // On the page colour, as every screen's `Scaffold` is; Android's pane scaffold
+                    // paints it there, and here nothing else would.
+                    Box(Modifier.fillMaxSize().background(LocalPlazaLayers.current.page)) {
+                        EmptyDetailPane(text)
+                    }
+                }
+            }
+        }
+    }
+
     /** One list and its details, side by side; see [PaneSplitController]. */
     private inner class Split(
         destination: TopLevelDestination,
         val list: Page,
     ) {
         /** The right half before anything has been opened in it, as on Android. */
-        private val placeholder =
-            ComposeUIViewController {
-                NodysseyChrome(container, settings) {
-                    DeviceLocals {
-                        // On the page colour, as every screen's `Scaffold` is; Android's pane scaffold
-                        // paints it there, and here nothing else would.
-                        Box(Modifier.fillMaxSize().background(LocalPlazaLayers.current.page)) {
-                            EmptyDetailPane(emptyDetailTextOf(list.key))
-                        }
-                    }
-                }
-            }
+        private val placeholder = emptyDetailPlaceholder(list.key)
 
         // The placeholder is already the navigation root before UIKit sees this nested controller.
         val controller = PaneSplitController(placeholder)
@@ -639,6 +1007,9 @@ private class NativeShell(
         // UIKit holds delegates weakly; these fields are what keeps them alive.
         private val navigationDelegate = DetailsDelegate(destination, this)
         private val popGestureDelegate = DetailsPopGestureDelegate(details)
+
+        /** The picture of the outgoing detail still fading over its replacement. */
+        private var swapOverlay: UIView? = null
 
         init {
             details.delegate = navigationDelegate
@@ -653,6 +1024,7 @@ private class NativeShell(
         /** How many details are on the right, the placeholder not counted. */
         val detailCount: Int get() = details.viewControllers.count { it != placeholder }
 
+        @OptIn(ExperimentalForeignApi::class)
         fun show(
             pages: List<UIViewController>,
             animated: Boolean,
@@ -663,16 +1035,247 @@ private class NativeShell(
             if (current == target) return
             // A push or a pop when the two share their first page. Otherwise it is a swap — out of
             // the placeholder, or a row of the list replacing what was open — and a swap does not
-            // slide: there is nothing to go back to, and Mail does not slide either.
+            // slide: there is nothing to go back to, and Mail does not slide either. A swap on
+            // screen cross-fades a snapshot of the outgoing detail instead.
             val sameRoot = current.isNotEmpty() && current.first() == target.first()
+            val fading = animated && !sameRoot && controller.view.window != null
+            val old = if (fading) details.view.snapshotViewAfterScreenUpdates(false) else null
             // Pages released by the outer stack can still have their views in its hierarchy.
             target.filter { it !in current }.forEach { it.view.removeFromSuperview() }
             details.setViewControllers(target, animated = animated && sameRoot)
+            swapOverlay?.removeFromSuperview()
+            swapOverlay = null
+            if (old != null) {
+                old.userInteractionEnabled = false
+                old.setFrame(details.view.frame)
+                controller.view.addSubview(old)
+                swapOverlay = old
+                UIView.animateWithDuration(
+                    duration = 0.2,
+                    delay = 0.0,
+                    options = UIViewAnimationOptionCurveEaseOut,
+                    animations = { old.alpha = 0.0 },
+                    completion = {
+                        old.removeFromSuperview()
+                        if (swapOverlay === old) swapOverlay = null
+                    },
+                )
+            }
         }
 
         /** Gives the pages back, to be drawn full-window or released. */
         fun empty() {
+            list.state.squeezeWidthPt = Double.NaN
+            swapOverlay?.removeFromSuperview()
+            swapOverlay = null
+            details.interactivePopGestureRecognizer?.delegate = null
+            if (details.hasContentPopGesture()) {
+                details.interactiveContentPopGestureRecognizer?.delegate = null
+            }
             controller.releasePages()
+        }
+    }
+
+    private fun startOpeningSqueeze(
+        destination: TopLevelDestination,
+        listPage: Page,
+        rootSplit: Split,
+        from: Double,
+    ) {
+        lateinit var request: PaneSqueezeRequest
+        request =
+            PaneSqueezeRequest(
+                destination = destination,
+                from = from,
+                to = 0.0,
+                isClosing = false,
+                onTick = { offset ->
+                    listPage.state.squeezeWidthPt = LIST_PANE_WIDTH + offset
+                },
+                onPresent = { offset ->
+                    val maxOffset = rootSplit.controller.fullyOpenOffset.coerceAtLeast(from)
+                    rootSplit.controller.updateSqueezeOffset(offset.coerceIn(0.0, maxOffset))
+                },
+                onEnd = {
+                    if (activeSqueeze?.second === request) activeSqueeze = null
+                    listPage.state.squeezeWidthPt = Double.NaN
+                    rootSplit.controller.endSqueeze()
+                },
+                onCancel = {
+                    listPage.state.squeezeWidthPt = Double.NaN
+                    rootSplit.controller.endSqueeze()
+                },
+            )
+        startSqueeze(listPage, request)
+    }
+
+    private fun startSqueeze(
+        page: Page,
+        request: PaneSqueezeRequest,
+    ) {
+        activeSqueeze = page to request
+        page.state.squeezeRequest = request
+    }
+
+    /** Stops the running spring without snapping its visual offset so a reversed squeeze can continue in place. */
+    private fun cancelSqueezeInPlace() {
+        val (page, request) = activeSqueeze ?: return
+        activeSqueeze = null
+        request.finished = true
+        request.pendingFrames.clear()
+        if (page.state.squeezeRequest === request) page.state.squeezeRequest = null
+    }
+
+    private fun finishSqueeze() {
+        val (page, request) = activeSqueeze ?: return
+        activeSqueeze = null
+        if (!request.finished) {
+            request.finished = true
+            request.pendingFrames.clear()
+            if (page.state.squeezeRequest === request) page.state.squeezeRequest = null
+            request.onCancel()
+        }
+    }
+
+    private fun finishSqueezeForTabSwitch(newTab: TopLevelDestination) {
+        val current = activeSqueeze ?: return
+        if (current.second.destination == newTab) return
+        val closingDestination = current.second.destination.takeIf { current.second.isClosing }
+        finishSqueeze()
+        if (closingDestination != null) sync(closingDestination)
+    }
+
+    private class SqueezeFrame(
+        val seq: Int,
+        val offset: Double,
+        val finalCommit: CompletableDeferred<Unit>? = null,
+    )
+
+    /**
+     * Request for a Compose-clock root-pane squeeze hosted on the list [Page].
+     *
+     * Running the spring inside the list page's Compose frame clock (`Animatable`) drives the
+     * list's layout width while a reused 1×1 invisible [UIKitView]'s `onReset` callback runs
+     * directly inside Compose's `InteropSyncTransaction.performTransaction()` — the exact Core
+     * Animation transaction that presents that Metal frame — so both per-frame details translation
+     * and final-frame completion stay locked to the presented Metal drawable without waiting for
+     * `layoutSubviews()` or guessing frame counts.
+     */
+    private class PaneSqueezeRequest(
+        val destination: TopLevelDestination,
+        val from: Double,
+        val to: Double,
+        val isClosing: Boolean,
+        val onTick: (Double) -> Unit,
+        val onPresent: (Double) -> Unit,
+        val onEnd: () -> Unit,
+        val onCancel: () -> Unit,
+    ) {
+        var finished = false
+        val pendingFrames = ArrayDeque<SqueezeFrame>()
+    }
+
+    /**
+     * Isolated host for [PaneSqueezeRequest] so updating squeeze state never recomposes the
+     * screen content beside it.
+     */
+    @OptIn(ExperimentalComposeUiApi::class, ExperimentalForeignApi::class)
+    @Composable
+    private fun PaneSqueezeRunner(state: PageState) {
+        val request = state.squeezeRequest ?: return
+        key(request) {
+            var frame by remember { mutableStateOf(SqueezeFrame(seq = 0, offset = request.from)) }
+            var lastEnqueuedSeq by remember { mutableIntStateOf(0) }
+            val currentFrame = frame
+            ReusableContent(currentFrame.seq) {
+                UIKitView(
+                    factory = {
+                        UIView(frame = CGRectZero.readValue()).apply {
+                            alpha = 0.0
+                            backgroundColor = UIColor.clearColor
+                            userInteractionEnabled = false
+                            accessibilityElementsHidden = true
+                        }
+                    },
+                    modifier = Modifier.size(1.dp),
+                    properties = SqueezeSyncInterop,
+                    onReset = {
+                        request.pendingFrames.removeFirstOrNull()?.let { committed ->
+                            if (!request.finished) {
+                                request.onPresent(committed.offset)
+                                committed.finalCommit?.complete(Unit)
+                            }
+                        }
+                    },
+                    onRelease = { request.pendingFrames.clear() },
+                )
+            }
+            // One FIFO entry per ReusableContent key change matches LayoutNode.onReuse() 1-to-1
+            // (initial mount seq=0 and same-seq recompositions do not invoke onReuse).
+            SideEffect {
+                if (currentFrame.seq != lastEnqueuedSeq) {
+                    lastEnqueuedSeq = currentFrame.seq
+                    request.pendingFrames.addLast(currentFrame)
+                }
+            }
+            LaunchedEffect(request) {
+                if (request.finished) return@LaunchedEffect
+                // Critically damped spring, response 0.36s: ω = 2π / 0.36, stiffness = ω².
+                val omega = (2.0 * PI / 0.36).toFloat()
+                val animatable = Animatable(request.from.toFloat())
+                var seq = 0
+                try {
+                    animatable.animateTo(
+                        targetValue = request.to.toFloat(),
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = omega * omega,
+                            visibilityThreshold = 1.0f,
+                        ),
+                    ) {
+                        if (!request.finished) {
+                            val offset = value.toDouble()
+                            request.onTick(offset)
+                            frame = SqueezeFrame(seq = ++seq, offset = offset)
+                        }
+                    }
+                    if (!request.finished) {
+                        val finalCommit = CompletableDeferred<Unit>()
+                        request.onTick(request.to)
+                        frame = SqueezeFrame(seq = ++seq, offset = request.to, finalCommit = finalCommit)
+                        // Await the exact onDisplay() commit callback for the resting-width Metal
+                        // frame; bounded only so an off-window view can never stall cleanup.
+                        withTimeoutOrNull(FINAL_SQUEEZE_COMMIT_TIMEOUT_MS) { finalCommit.await() }
+                    }
+                    if (!request.finished) {
+                        request.finished = true
+                        request.onEnd()
+                    }
+                } finally {
+                    request.pendingFrames.clear()
+                    if (state.squeezeRequest === request) {
+                        state.squeezeRequest = null
+                    }
+                }
+            }
+        }
+    }
+
+    private fun updatePageSplitStates(
+        pages: List<Page>,
+        layout: List<PaneGroup>,
+    ) {
+        layout.forEach { group ->
+            when (group) {
+                is PaneGroup.Single -> pages.getOrNull(group.index)?.state?.inSplit = false
+
+                is PaneGroup.Split -> {
+                    pages.getOrNull(group.listIndex)?.state?.inSplit = true
+                    for (offset in 1..group.detailCount) {
+                        pages.getOrNull(group.listIndex + offset)?.state?.inSplit = true
+                    }
+                }
+            }
         }
     }
 
@@ -684,7 +1287,12 @@ private class NativeShell(
      * when the transition is over, and [sync] calls it at once for a tab that is not on screen.
      */
     private fun flushReleases() {
-        pendingRelease.forEach { it.owner.viewModelStore.clear() }
+        pendingRelease.forEach {
+            it.state.squeezeRequest = null
+            it.state.squeezeWidthPt = Double.NaN
+            it.state.released = true
+            it.owner.viewModelStore.clear()
+        }
         pendingRelease.clear()
     }
 
@@ -692,15 +1300,10 @@ private class NativeShell(
         scope.launch {
             container.settingsRepository.settings.collect { latest ->
                 settings = latest
+                refreshListDetailExpanded()
                 // The bars UIKit draws follow the app's own light/dark answer, not only the OS's, the
                 // way `NodysseyRoot` makes the status bar follow it on Android.
-                root.overrideUserInterfaceStyle =
-                    when {
-                        latest.einkMode -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
-                        latest.themeMode == ThemeMode.LIGHT -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
-                        latest.themeMode == ThemeMode.DARK -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
-                        else -> UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
-                    }
+                root.overrideUserInterfaceStyle = latest.nativeInterfaceStyle()
             }
         }
         scope.launch {
@@ -711,7 +1314,7 @@ private class NativeShell(
         }
     }
 
-    private var onboarding: UIViewController? = null
+    private var onboarding by mutableStateOf<UIViewController?>(null)
 
     /**
      * 新手引导, presented over the tabs rather than drawn over them.
@@ -728,7 +1331,7 @@ private class NativeShell(
         val controller =
             ComposeUIViewController {
                 NodysseyChrome(container, settings) {
-                    DeviceLocals {
+                    DeviceLocals(fixedBottomBarHeight, windowLandscape) {
                         OnboardingScreen(
                             onFinish = { scope.launch { container.settingsRepository.setOnboardingSeen(true) } },
                             appLinksEnabled = rememberAppLinkHandlingEnabled(),
@@ -745,9 +1348,10 @@ private class NativeShell(
 
     private fun dismissOnboarding() {
         val controller = onboarding ?: return
-        onboarding = null
-        controller.dismissViewControllerAnimated(true, completion = null)
-        checkClipboardPost()
+        controller.dismissViewControllerAnimated(true) {
+            onboarding = null
+            checkClipboardPost()
+        }
     }
 
     private fun observeNotifications() {
@@ -774,13 +1378,23 @@ private class NativeShell(
     }
 
     private fun selectTab(destination: TopLevelDestination) {
-        root.selectedIndex = destination.ordinal.toULong()
+        finishSqueezeForTabSwitch(destination)
+        selectedTab = destination
+        systemTabs.selectedIndex = destination.ordinal.toULong()
+        updateTabBar()
         refreshActivePage()
     }
 
+    private fun reselectTab(destination: TopLevelDestination) {
+        when (destination) {
+            TopLevelDestination.HOME -> homeReselectRequests++
+            TopLevelDestination.NOTIFICATIONS -> notificationsScrollToTopRequests++
+            TopLevelDestination.PROFILE -> Unit
+        }
+    }
+
     private fun refreshActivePage() {
-        val destination = TopLevelDestination.entries.getOrNull(root.selectedIndex.toInt()) ?: return
-        activePage = mirrors.getValue(destination).views.lastOrNull()
+        activePageState = mirrors.getValue(selectedTab).views.lastOrNull()?.state
     }
 
     private fun checkClipboardPost() {
@@ -806,9 +1420,7 @@ private class NativeShell(
         if (clipboardOffer != offer) return
         clipboardOffer = null
         if (open) {
-            val destination = TopLevelDestination.entries.getOrNull(root.selectedIndex.toInt())
-                ?: TopLevelDestination.HOME
-            stacks.getValue(destination).add(PostDetailKey(offer.postId, page = offer.page))
+            stacks.getValue(selectedTab).add(PostDetailKey(offer.postId, floor = offer.floor, page = offer.page))
         }
     }
 
@@ -832,13 +1444,8 @@ private class NativeShell(
             if (shouldSelectViewController == tabBarController.selectedViewController &&
                 stacks.getValue(destination).size == 1
             ) {
-                when (destination) {
-                    TopLevelDestination.HOME -> homeReselectRequests++
-                    TopLevelDestination.NOTIFICATIONS -> notificationsScrollToTopRequests++
-                    TopLevelDestination.PROFILE -> Unit
-                }
+                reselectTab(destination)
             }
-            scope.launch { updateTabBar() }
             return true
         }
 
@@ -847,6 +1454,10 @@ private class NativeShell(
             tabBarController: UITabBarController,
             didSelectViewController: UIViewController,
         ) {
+            val destination = destinationOf(didSelectViewController) ?: return
+            finishSqueezeForTabSwitch(destination)
+            selectedTab = destination
+            updateTabBar()
             refreshActivePage()
         }
     }
@@ -862,6 +1473,7 @@ private class NativeShell(
          * already agree and nothing is written. A swipe that was let go of halfway lands here too,
          * with nothing popped.
          */
+        @ObjCSignatureOverride
         override fun navigationController(
             navigationController: UINavigationController,
             didShowViewController: UIViewController,
@@ -885,6 +1497,7 @@ private class NativeShell(
          * stack loses that one. Only the pair on top of its tab can be swiped, so the entries it
          * stands for are the last ones on the stack.
          */
+        @ObjCSignatureOverride
         override fun navigationController(
             navigationController: UINavigationController,
             didShowViewController: UIViewController,
@@ -912,6 +1525,7 @@ private class NativeShell(
         @OptIn(ExperimentalForeignApi::class)
         override fun gestureRecognizerShouldBegin(gestureRecognizer: UIGestureRecognizer): Boolean {
             val navigationController = navigationControllers.getValue(destination)
+            if (stacks.getValue(destination).lastOrNull() is MailComposeKey) return false
             // Over the right half of a pair, a swipe belongs to its details while they have one to
             // go back to; the pair itself goes only once they do not.
             val split = splits.getValue(destination).values.firstOrNull { it.controller == navigationController.topViewController }
@@ -936,18 +1550,46 @@ private class NativeShell(
     }
 }
 
+private const val FINAL_SQUEEZE_COMMIT_TIMEOUT_MS = 250L
+
+@OptIn(ExperimentalComposeUiApi::class)
+private val SqueezeSyncInterop = UIKitInteropProperties(
+    interactionMode = UIKitInteropInteractionMode.NonCooperative,
+    isNativeAccessibilityEnabled = false,
+    placedAsOverlay = true,
+)
+
 /**
- * The tab controller, reporting its width on every layout: what [NativeShell] decides one pane or two
- * by. Its own bounds rather than the screen's, because in Split View and Stage Manager the window is
- * not the screen.
+ * Reports the window size and the visible tab bar height after layout, so the shell can choose its
+ * panes and the reading controls can share the tab bar's band.
  */
 @OptIn(ExperimentalForeignApi::class)
 private class ShellTabBarController(
-    private val onWidth: (Double) -> Unit,
+    onLayout: (width: Double, height: Double, bottomBarHeight: Double?) -> Unit,
 ) : UITabBarController(nibName = null, bundle = null) {
+    init {
+        // iOS 26 floats its glass bar over the content and needs nothing from here. Earlier systems
+        // switch to a clear bar whenever they think the content is scrolled to its edge, and they
+        // cannot see a Compose list scroll, so the bar would stay clear over the posts. Keep the
+        // system's blurred bar in both states instead — what those systems show mid-scroll.
+        if (!nativeGlassAvailable) {
+            val appearance = UITabBarAppearance().apply { configureWithDefaultBackground() }
+            tabBar.standardAppearance = appearance
+            tabBar.scrollEdgeAppearance = appearance
+        }
+    }
+
     private val layoutUpdates = WindowLayoutDispatcher(
         post = { update -> NSOperationQueue.mainQueue.addOperationWithBlock { update() } },
-        onLayout = { onWidth(view.bounds.useContents { size.width }) },
+        onLayout = {
+            view.bounds.useContents {
+                onLayout(
+                    size.width,
+                    size.height,
+                    bottomBarHeight(),
+                )
+            }
+        },
     )
 
     override fun viewDidLayoutSubviews() {
@@ -961,6 +1603,28 @@ private class ShellTabBarController(
             }
         }
     }
+
+    // Ignore the hidden bar's offscreen frame and keep the last visible height while reading.
+    // A bar along the bottom is measured from its top edge down to where the reading controls'
+    // band ends, so both share a centre line: iOS 26's capsule fills the bar's frame from the
+    // top but reaches only part of the way into the safe area, which the frame spans to the edge.
+    // An iPad's tabs float at the top (see `updateTabBar`) and this bottom bar stays hidden, so
+    // there is nothing down there to line up with: the band is centred where the list's 发帖
+    // button is instead, and a thread's reading controls share a line with the list beside it.
+    private fun bottomBarHeight(): Double? {
+        val bottom = view.bounds.useContents { size.height }
+        val safeBottom = view.safeAreaInsets.useContents { this.bottom }
+        val bandBottom = bottomBarInset(safeBottom.dp, bottomBarSafeAreaOverlap).value.toDouble()
+        if (isPad && respondsToSelector(NSSelectorFromString("setTabBarHidden:animated:"))) {
+            return 2 * (safeBottom + ListFabCentreAboveSafeArea.value - bandBottom)
+        }
+        if (tabBar.hidden) return null
+        return tabBar.frame.useContents {
+            val alongBottom = origin.y + size.height >= bottom - 0.5
+            val height = if (alongBottom) bottom - origin.y - bandBottom else size.height - safeBottom
+            height.takeIf { it > 0 && origin.y + size.height <= bottom }
+        }
+    }
 }
 
 /**
@@ -969,35 +1633,51 @@ private class ShellTabBarController(
  */
 private val isPad: Boolean = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad
 
-/** What only the device can say, for every composition the shell makes; see [LocalOneHandModeAvailable]. */
+/**
+ * How far iOS 26's floating tab bar reaches into the bottom safe area: its capsule ends 21pt above
+ * the edge of a 34pt home-indicator inset. The reading controls end on the same line.
+ */
+private val FloatingTabSafeAreaOverlap = 13.dp
+
+private val bottomBarSafeAreaOverlap: Dp
+    get() = if (nativeGlassAvailable) FloatingTabSafeAreaOverlap else 0.dp
+
 @Composable
 private fun DeviceLocals(
+    fixedBottomBarHeight: Dp?,
+    windowLandscape: Boolean? = null,
+    inSplit: Boolean = false,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    Box(modifier) {
-        if (isPad) {
-            CompositionLocalProvider(
-                LocalOneHandMode provides false,
-                LocalOneHandModeAvailable provides false,
-                content = content,
-            )
-        } else {
-            content()
+    CompositionLocalProvider(
+        LocalFixedBottomBarHeight provides fixedBottomBarHeight,
+        LocalBottomBarSafeAreaOverlap provides bottomBarSafeAreaOverlap,
+    ) {
+        Box(modifier) {
+            if (isPad) {
+                CompositionLocalProvider(
+                    LocalIosPad provides true,
+                    LocalIosPadLandscape provides windowLandscape,
+                    LocalReadableWidthSpec provides iosPadReadableWidthSpec(
+                        isIosPad = true,
+                        inSplit = inSplit,
+                        windowLandscape = windowLandscape,
+                    ),
+                    LocalOneHandMode provides false,
+                    LocalOneHandModeAvailable provides false,
+                    content = content,
+                )
+            } else {
+                content()
+            }
         }
     }
 }
 
-/**
- * Where Android's `calculatePaneScaffoldDirective` starts drawing two panes: Material's expanded
- * width class. An iPad in landscape and the larger ones in portrait are past it; an 11-inch or
- * smaller iPad in portrait, and half of one in Split View, keep one screen at a time.
- */
-private const val LIST_DETAIL_MIN_WIDTH = 840.0
-
 private fun paneKindOf(key: NavKey): PaneKind =
     when (paneRoleOf(key)) {
-        PaneRole.LIST -> PaneKind.LIST
+        PaneRole.LIST -> if (key.opensSplitOnSelection()) PaneKind.LIST_WHEN_DETAIL else PaneKind.LIST
         PaneRole.DETAIL -> PaneKind.DETAIL
         null -> PaneKind.NONE
     }
@@ -1035,9 +1715,11 @@ private fun NavKey.makesRoomForKeyboard(): Boolean =
         this is AccountSecurityKey ||
         this is SignInKey ||
         this is MessageThreadKey ||
+        this is MailComposeKey ||
         this is DohSettingsKey ||
         this is StickerAddKey ||
-        this is ThemeSettingsKey
+        this is ThemeSettingsKey ||
+        this is VpsCalculatorKey
 
 /**
  * Safari, which is what the platform `UriHandler` is on this side — the same one `BrowserLinks.ios`
@@ -1052,13 +1734,20 @@ private object SafariUriHandler : UriHandler {
 
 @Composable
 private fun BoxScope.ClipboardPostSnackbarOverlay(
+    modifier: Modifier,
     active: Boolean,
     offer: ClipboardPost?,
+    bottomClearance: OverlayBottomClearanceState,
     onHandled: (ClipboardPost, open: Boolean) -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val clipboardPrompt = stringResource(Res.string.clipboard_post_prompt)
     val clipboardOpen = stringResource(Res.string.clipboard_post_open)
+    val animatedBottomClearance by animateDpAsState(
+        targetValue = bottomClearance.clearance,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "iosClipboardSnackbarBottomClearance",
+    )
     LaunchedEffect(active, offer) {
         if (!active || offer == null) return@LaunchedEffect
         val result =
@@ -1070,10 +1759,12 @@ private fun BoxScope.ClipboardPostSnackbarOverlay(
             )
         onHandled(offer, result == SnackbarResult.ActionPerformed)
     }
-    SnackbarHost(
+    PlazaSnackbarHost(
         hostState = snackbarHostState,
         modifier = Modifier
             .align(Alignment.BottomCenter)
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .padding(bottom = animatedBottomClearance.coerceAtLeast(0.dp))
+            .then(modifier),
     )
 }

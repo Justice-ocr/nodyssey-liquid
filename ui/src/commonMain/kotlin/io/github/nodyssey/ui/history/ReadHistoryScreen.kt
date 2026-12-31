@@ -12,16 +12,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -48,18 +47,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.nodyssey.data.ReadHistoryEntry
 import io.github.nodyssey.data.settings.SettingsRepository
 import io.github.nodyssey.ui.common.BoardTag
+import io.github.nodyssey.ui.common.relativeTimeLabel
 import io.github.nodyssey.ui.resources.Res
-import io.github.nodyssey.ui.resources.action_back
 import io.github.nodyssey.ui.resources.action_cancel
 import io.github.nodyssey.ui.resources.action_delete
 import io.github.nodyssey.ui.resources.action_more
@@ -72,6 +73,7 @@ import io.github.nodyssey.ui.resources.history_empty_title
 import io.github.nodyssey.ui.resources.history_limit_body
 import io.github.nodyssey.ui.resources.history_limit_count
 import io.github.nodyssey.ui.resources.history_limit_default
+import io.github.nodyssey.ui.resources.history_limit_done
 import io.github.nodyssey.ui.resources.history_limit_title
 import io.github.nodyssey.ui.resources.history_limit_unlimited
 import io.github.nodyssey.ui.resources.history_remove
@@ -86,18 +88,26 @@ import io.github.nodyssey.ui.resources.history_undo
 import io.github.nodyssey.ui.resources.history_untitled
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.TimeFormat
+import io.github.plaza.designsys.component.AdaptiveAlertDialog
+import io.github.plaza.designsys.component.AdaptiveModalSheet
+import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.ChoiceRow
+import io.github.plaza.designsys.component.GlassAction
+import io.github.plaza.designsys.component.GlassDropdownMenu
+import io.github.plaza.designsys.component.GlassMenuAction
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
 import io.github.plaza.designsys.component.MetaText
-import io.github.plaza.designsys.component.OneHandTopAppBar
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.component.SectionLabel
 import io.github.plaza.designsys.component.StatusView
 import io.github.plaza.designsys.component.ThreadRowTitle
+import io.github.plaza.designsys.component.TopBarAction
 import io.github.plaza.designsys.component.groupSlice
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
+import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Spacing
@@ -173,7 +183,7 @@ fun ReadHistoryScreen(
         modifier = modifier.nestedScroll(appBarState.nestedScrollConnection),
         snackbarHost = { PlazaSnackbarHost(snackbarHostState) },
         topBar = {
-            OneHandTopAppBar(
+            AdaptiveTopBar(
                 title = stringResource(Res.string.history_title),
                 state = appBarState,
                 // The one place the retention setting is visible without opening a menu: "how much
@@ -189,22 +199,15 @@ fun ReadHistoryScreen(
                         limitLabel(state.limit),
                     )
                 },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(Res.string.action_back),
-                        )
-                    }
-                },
-                actions = {
-                    HistoryMenu(
+                onBack = onBack,
+                actions = listOf(
+                    historyMenuAction(
                         limit = state.limit,
                         canClear = state.entries.isNotEmpty(),
                         onPickLimit = { pickingLimit = true },
                         onClearAll = { confirmClear = true },
-                    )
-                },
+                    ),
+                ),
             )
         },
     ) { padding ->
@@ -229,6 +232,7 @@ fun ReadHistoryScreen(
                     // Board 8f: one white card per day, spread over the items — see [groupSlice].
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
+                        flingBehavior = rememberReadingFlingBehavior(),
                         contentPadding = PaddingValues(start = LayerPageGutter, end = LayerPageGutter, bottom = Spacing.xxl),
                     ) {
                         sections.forEach { section ->
@@ -254,26 +258,20 @@ fun ReadHistoryScreen(
     }
 
     if (confirmClear) {
-        AlertDialog(
-            onDismissRequest = { confirmClear = false },
-            title = { Text(stringResource(Res.string.history_clear_title)) },
+        AdaptiveAlertDialog(
+            onDismiss = { confirmClear = false },
+            title = stringResource(Res.string.history_clear_title),
             // Spelled out rather than a bare "确定吗": these rows are also the unread baselines, so
             // clearing them un-reads every thread in the feed. That is not something to discover
             // afterwards by noticing the list has changed colour.
-            text = { Text(stringResource(Res.string.history_clear_body)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmClear = false
-                        onClearAll()
-                    },
-                ) { Text(stringResource(Res.string.history_clear_confirm)) }
+            message = stringResource(Res.string.history_clear_body),
+            confirmLabel = stringResource(Res.string.history_clear_confirm),
+            onConfirm = {
+                confirmClear = false
+                onClearAll()
             },
-            dismissButton = {
-                TextButton(onClick = { confirmClear = false }) {
-                    Text(stringResource(Res.string.action_cancel))
-                }
-            },
+            dismissLabel = stringResource(Res.string.action_cancel),
+            destructive = true,
         )
     }
 
@@ -293,55 +291,51 @@ fun ReadHistoryScreen(
  * sat one mis-tap from 返回, which is not where a button that un-reads the whole feed belongs.
  */
 @Composable
-private fun HistoryMenu(
+internal fun historyMenuAction(
     limit: Int,
     canClear: Boolean,
     onPickLimit: () -> Unit,
     onClearAll: () -> Unit,
-) {
+): TopBarAction {
+    val menu = listOfNotNull(
+        GlassMenuAction(
+            label = stringResource(Res.string.history_limit_title),
+            onClick = onPickLimit,
+            symbol = "clock.arrow.circlepath",
+            icon = PlazaIcons.History,
+            subtitle = limitLabel(limit),
+        ),
+        if (canClear) {
+            GlassMenuAction(
+                label = stringResource(Res.string.history_clear_all),
+                onClick = onClearAll,
+                symbol = "trash",
+                icon = Icons.Default.Delete,
+                destructive = true,
+            )
+        } else {
+            null
+        },
+    )
+    return TopBarAction(
+        glass = GlassAction(
+            label = stringResource(Res.string.action_more),
+            onClick = {},
+            symbol = "ellipsis",
+            menu = menu,
+        ),
+        compose = { HistoryMenu(menu) },
+    )
+}
+
+@Composable
+private fun HistoryMenu(menu: List<GlassMenuAction>) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }) {
-            Icon(Icons.Default.MoreVert, contentDescription = stringResource(Res.string.action_more))
+            PlazaIcon(Icons.Default.MoreVert, contentDescription = stringResource(Res.string.action_more))
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(
-                text = { Text(stringResource(Res.string.history_limit_title)) },
-                leadingIcon = { Icon(PlazaIcons.History, contentDescription = null) },
-                trailingIcon = {
-                    Text(
-                        text = limitLabel(limit),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                onClick = {
-                    expanded = false
-                    onPickLimit()
-                },
-            )
-            if (canClear) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            stringResource(Res.string.history_clear_all),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                        )
-                    },
-                    onClick = {
-                        expanded = false
-                        onClearAll()
-                    },
-                )
-            }
-        }
+        GlassDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, actions = menu)
     }
 }
 
@@ -467,7 +461,7 @@ private fun RemoveBackdrop() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Icon(
+            PlazaIcon(
                 Icons.Default.Delete,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onErrorContainer,
@@ -500,6 +494,58 @@ private fun HistorySectionHeader(label: String) {
 
 @Composable
 private fun HistoryLimitDialog(
+    current: Int,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AdaptiveModalSheet(
+        onDismiss = onDismiss,
+        fitContent = true,
+        fallback = { MaterialHistoryLimitDialog(current, onSelect, onDismiss) },
+    ) {
+        var pending by remember(current) { mutableStateOf(current) }
+        Column(Modifier.fillMaxWidth().padding(Spacing.lg)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onDismiss) { Text(stringResource(Res.string.action_cancel)) }
+                Text(
+                    text = stringResource(Res.string.history_limit_title),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center,
+                )
+                TextButton(
+                    onClick = {
+                        if (pending != current) onSelect(pending)
+                        onDismiss()
+                    },
+                ) { Text(stringResource(Res.string.history_limit_done)) }
+            }
+            Text(
+                text = stringResource(Res.string.history_limit_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(Spacing.md),
+            )
+            Column(Modifier.selectableGroup()) {
+                SettingsRepository.READ_HISTORY_LIMIT_CHOICES.forEach { choice ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(selected = pending == choice, role = Role.RadioButton) { pending = choice }
+                            .padding(Spacing.lg),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(limitChoiceLabel(choice), Modifier.weight(1f))
+                        if (pending == choice) PlazaIcon(Icons.Default.Check, contentDescription = null)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MaterialHistoryLimitDialog(
     current: Int,
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
@@ -561,6 +607,7 @@ private fun limitChoiceLabel(limit: Int): String =
  * the line to repeat the header. The day is the heading's job; inside today and yesterday the row
  * adds the clock, and further back — where the heading is only a range — it adds the distance.
  */
+@Composable
 private fun historyStamp(
     entry: ReadHistoryEntry,
     bucket: HistoryBucket,
@@ -568,7 +615,9 @@ private fun historyStamp(
 ): String =
     when (bucket) {
         HistoryBucket.Today, HistoryBucket.Yesterday -> TimeFormat.clock(entry.lastReadAtMillis)
-        HistoryBucket.Week, HistoryBucket.Earlier -> TimeFormat.relative(entry.lastReadAtMillis, nowMillis)
+
+        HistoryBucket.Week, HistoryBucket.Earlier ->
+            relativeTimeLabel(entry.lastReadAtMillis, nowMillis) ?: TimeFormat.absolute(entry.lastReadAtMillis)
     }
 
 /** The day headings, newest first. */

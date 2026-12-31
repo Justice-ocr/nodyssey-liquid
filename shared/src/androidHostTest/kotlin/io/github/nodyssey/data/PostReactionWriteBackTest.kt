@@ -6,11 +6,13 @@ import io.github.nodyssey.model.PostReactions
 import io.github.nodyssey.model.ReactionAction
 import io.github.plaza.core.net.SiteException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -88,6 +90,50 @@ class PostReactionWriteBackTest {
             val after = requireNotNull(repository.thread(42).first())
             assertNull(after.comments[1].reactions)
             assertNull(requireNotNull(after.body).reactions)
+        }
+
+    @Test
+    fun `a reaction updates the featured copy and original but not a longer matching id`() = runTest {
+        val repository = repository(api("""{"success":true,"current":4}"""))
+        val reply = FakePostRemoteDataSource.content("reply").copy(commentId = 1234, floor = "#12")
+        val other = FakePostRemoteDataSource.content("quotes 1234").copy(commentId = 12345, floor = "#1")
+        val pages = listOf(listOf(other, reply.copy(isHot = true)), listOf(reply))
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = pages.size).copy(comments = pages[page - 1])
+        }
+        repository.refreshThread(42, 1)
+        repository.extendThread(42, 2)
+
+        repository.react(postId = 42, commentId = 1234, action = ReactionAction.ChickenLeg)
+
+        val comments = requireNotNull(repository.thread(42).first()).comments
+        assertEquals(listOf(null, 4, 4), comments.map { it.reactions?.likeCount })
+        assertEquals(listOf(false, true, false), comments.map { it.isHot })
+    }
+
+    /**
+     * Room answers the one-row write by returning the whole thread again. The floors it did not touch
+     * have to come back as the objects the open screen already holds, or every floor on screen redraws
+     * for one tally; the touched floor has to be the new value and never the kept one.
+     */
+    @Test
+    fun `an open thread keeps the floors the reaction did not touch`() =
+        runTest {
+            val repository = repository(api("""{"success":true,"current":4}"""))
+            repository.refreshThread(postId = 42, page = 1)
+            val thread = repository.thread(42).produceIn(backgroundScope)
+            val before = requireNotNull(thread.receive())
+
+            repository.react(
+                postId = 42,
+                commentId = requireNotNull(before.comments[0].commentId),
+                action = ReactionAction.ChickenLeg,
+            )
+
+            val after = requireNotNull(thread.receive())
+            assertEquals(4, requireNotNull(after.comments[0].reactions).likeCount)
+            assertSame(before.comments[1], after.comments[1])
+            assertSame(before.body, after.body)
         }
 
     /** The opening post lives on a different row than the comments, and is reached by a different branch. */

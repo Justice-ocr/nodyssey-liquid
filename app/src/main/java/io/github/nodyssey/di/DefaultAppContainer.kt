@@ -15,11 +15,15 @@ import io.github.nodyssey.core.net.DynamicSignTransport
 import io.github.nodyssey.core.net.LiveProxyConfig
 import io.github.nodyssey.core.net.NodeSeekJsonClient
 import io.github.nodyssey.core.net.SiteTransportLifetime
+import io.github.nodyssey.core.net.SmartRoute
+import io.github.nodyssey.core.net.WebViewChallengeSolver
+import io.github.nodyssey.core.net.WebViewDohRoute
 import io.github.nodyssey.core.net.dnsOverHttpsResolvers
 import io.github.nodyssey.data.AppCacheStore
 import io.github.nodyssey.data.AssetsRepository
 import io.github.nodyssey.data.AwardRepository
 import io.github.nodyssey.data.BackgroundAlertChecker
+import io.github.nodyssey.data.BookmarksSync
 import io.github.nodyssey.data.CategoryRepository
 import io.github.nodyssey.data.CoilImageCaches
 import io.github.nodyssey.data.CollectedPostMetaStore
@@ -49,6 +53,7 @@ import io.github.nodyssey.data.OfflineFirstPostRepository
 import io.github.nodyssey.data.OfflineLibrary
 import io.github.nodyssey.data.OfflineThreadReader
 import io.github.nodyssey.data.PostCollectionWriter
+import io.github.nodyssey.data.PostPinWriter
 import io.github.nodyssey.data.PostReactionWriter
 import io.github.nodyssey.data.PostRepository
 import io.github.nodyssey.data.ProfileRepository
@@ -71,6 +76,8 @@ import io.github.nodyssey.data.attendance.AttendanceSession
 import io.github.nodyssey.data.attendance.AttendanceWriteGate
 import io.github.nodyssey.data.attendance.AutoAttendance
 import io.github.nodyssey.data.attendance.MultiAccountAttendance
+import io.github.nodyssey.data.calculator.DefaultVpsCalculatorRepository
+import io.github.nodyssey.data.calculator.VpsCalculatorRepository
 import io.github.nodyssey.data.composer.CommentComposerRepository
 import io.github.nodyssey.data.composer.DefaultCommentComposerRepository
 import io.github.nodyssey.data.composer.DefaultPostComposerRepository
@@ -81,10 +88,15 @@ import io.github.nodyssey.data.composer.ImageUploader
 import io.github.nodyssey.data.composer.PostComposerRepository
 import io.github.nodyssey.data.composer.PostEditor
 import io.github.nodyssey.data.diagnostics.BrowserIdentities
+import io.github.nodyssey.data.diagnostics.ForumResponseDiagnostics
 import io.github.nodyssey.data.diagnostics.NetworkDiagnostics
 import io.github.nodyssey.data.diagnostics.OkHttpNetworkDiagnostics
+import io.github.nodyssey.data.diagnostics.PostResponseDiagnosticStore
+import io.github.nodyssey.data.diagnostics.PostResponseDiagnosticsInterceptor
 import io.github.nodyssey.data.diagnostics.SessionSummary
+import io.github.nodyssey.data.diagnostics.WebViewTraceReader
 import io.github.nodyssey.data.dns.DataStoreDohSettings
+import io.github.nodyssey.data.dns.DataStoreWebAssistSettings
 import io.github.nodyssey.data.dns.DohCapabilities
 import io.github.nodyssey.data.dns.DohConfig
 import io.github.nodyssey.data.dns.DohSettings
@@ -94,6 +106,7 @@ import io.github.nodyssey.data.dns.ProxyAwareDoh
 import io.github.nodyssey.data.imagehost.DataStoreImageHostSettings
 import io.github.nodyssey.data.imagehost.DefaultImageHostRepository
 import io.github.nodyssey.data.imagehost.ImageHostRepository
+import io.github.nodyssey.data.imagehost.createOkHttpNodeImageAuthSession
 import io.github.nodyssey.data.lottery.LotteryRepository
 import io.github.nodyssey.data.lottery.LotteryStore
 import io.github.nodyssey.data.lottery.NetworkLotteryRepository
@@ -106,6 +119,8 @@ import io.github.nodyssey.data.offline.OfflineSettingsStore
 import io.github.nodyssey.data.offline.OkHttpOfflineImageSource
 import io.github.nodyssey.data.offline.RoomOfflineLibrary
 import io.github.nodyssey.data.offline.WorkManagerOfflineScheduler
+import io.github.nodyssey.data.probe.DataStoreProbeCredentialStore
+import io.github.nodyssey.data.probe.DefaultProbeRepository
 import io.github.nodyssey.data.proxy.DataStoreProxySettings
 import io.github.nodyssey.data.proxy.NetworkProxyConnectionTester
 import io.github.nodyssey.data.proxy.ProxyClientKind
@@ -139,15 +154,18 @@ import io.github.nodyssey.platform.defaultBrowser
 import io.github.nodyssey.platform.deviceIdentity
 import io.github.nodyssey.platform.networkSnapshot
 import io.github.nodyssey.platform.webViewProvider
+import io.github.nodyssey.ui.login.WebViewNetworkState
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.AppVersion
 import io.github.plaza.core.crash.CrashReportStore
 import io.github.plaza.core.crash.FileCrashReportStore
 import io.github.plaza.core.net.BrowserHeadersInterceptor
+import io.github.plaza.core.net.ChallengeRecoveringTransport
 import io.github.plaza.core.net.CookieScrubbingTransport
 import io.github.plaza.core.net.CrossOriginRefererInterceptor
 import io.github.plaza.core.net.OkHttpTransport
+import io.github.plaza.core.net.REQUEST_ID_HEADER
 import io.github.plaza.core.net.RetryingTransport
 import io.github.plaza.core.net.SessionCookies
 import io.github.plaza.core.net.SiteError
@@ -156,6 +174,7 @@ import io.github.plaza.core.net.SiteHtmlClient
 import io.github.plaza.core.net.UserAgent
 import io.github.plaza.core.net.WebViewCookieJar
 import io.github.plaza.core.net.WebViewCookieStore
+import io.github.plaza.core.net.WebViewRequestRoute
 import io.github.plaza.core.net.deviceAcceptLanguage
 import io.github.plaza.core.net.resolveUserAgent
 import io.github.plaza.core.readAppVersion
@@ -167,20 +186,26 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.Cache
 import okhttp3.ConnectionPool
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.CookieJar
 import okhttp3.OkHttpClient
+import okhttp3.brotli.BrotliInterceptor
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -217,6 +242,8 @@ class DefaultAppContainer(
     override val dispatchers: AppDispatchers = AppDispatchers(),
     override val clock: AppClock = AppClock.System,
     private val databases: AndroidSiteDatabases = AndroidSiteDatabases(context),
+    private val offlineFiles: AndroidOfflineFileStore = AndroidOfflineFileStore.of(context.filesDir),
+    private val webViewNetworkState: (() -> StateFlow<WebViewNetworkState>)? = null,
 ) : AndroidAppContainer {
     private val appContext = context.applicationContext
     val site: Site = ActiveSite.current
@@ -224,6 +251,7 @@ class DefaultAppContainer(
     private val lifetime = SiteTransportLifetime()
     private val accountRequests = AccountRequestGate()
     override val isActive: Boolean get() = lifetime.isActive
+    override val probeTurnstileEnabled: Boolean get() = true
     private val clients = mutableListOf<OkHttpClient>()
 
     override suspend fun <T> runSiteWork(block: suspend () -> T): T {
@@ -240,6 +268,13 @@ class DefaultAppContainer(
 
     /** Stop the graph without signing out, deleting rows, or closing shared per-site Room handles. */
     suspend fun shutdown() {
+        WebViewRequestRoute.unbind(this)
+        challengeSolver.stop()
+        try {
+            webViewDohRoute.stop()
+        } catch (_: TimeoutCancellationException) {
+            // Best effort during container teardown; do not stall releasing the remaining resources.
+        }
         sessionCookies.flush()
         lifetime.stop()
         val opened = synchronized(clients) { clients.toList() }
@@ -346,8 +381,14 @@ class DefaultAppContainer(
 
     private val dohSettings: DohSettings by lazy { DataStoreDohSettings(appContext.dnsDataStore) }
 
-    private val effectiveDohConfig = MutableStateFlow(DohConfig(enabled = false))
-    private val externalProxy by lazy { AndroidProxyMonitor(appContext, appScope, site.origin) }
+    private val effectiveDohConfig = MutableStateFlow<DohConfig?>(null)
+    private val networkGeneration = MutableStateFlow(0L)
+    private val externalProxy by lazy {
+        AndroidProxyMonitor(appContext, appScope, site.origin) {
+            networkGeneration.value++
+            connectionPool.evictAll()
+        }
+    }
     private val dohPolicy by lazy {
         ProxyAwareDoh(
             scope = appScope,
@@ -392,6 +433,18 @@ class DefaultAppContainer(
             .build().let(::ownClient)
     }
 
+    private val smartRoute by lazy {
+        if (site != Site.NODESEEK) return@lazy null
+        val fresh = dohClient.newBuilder().cache(null).callTimeout(4, TimeUnit.SECONDS).build()
+        SmartRoute(
+            scope = appScope,
+            preferences = appContext.getSharedPreferences("nodeseek-route", Context.MODE_PRIVATE),
+            clock = clock,
+            network = { externalProxy.networkHandle },
+            resolver = dnsOverHttpsResolvers { fresh },
+        )
+    }
+
     /**
      * The resolver behind all three clients below.
      *
@@ -405,13 +458,14 @@ class DefaultAppContainer(
         dohPolicy
         AppDns(
             scope = appScope,
-            config = effectiveDohConfig,
+            config = effectiveDohConfig.filterNotNull(),
             resolvers = dnsOverHttpsResolvers { dohClient },
             // A connection already open to an address the old resolver handed out would otherwise
             // keep carrying requests, and the change would look like it had done nothing.
             onResolverChanged = connectionPool::evictAll,
             clock = clock,
             proxyActive = ::isDohPausedForProxy,
+            smartRoute = smartRoute,
         )
     }
 
@@ -424,8 +478,9 @@ class DefaultAppContainer(
         DohSupport(
             settings = dohSettings,
             tester = OkHttpDnsResolutionTester(
-                dns = { appDns },
-                host = site.origin.toHttpUrl().host,
+                dns = { appDns.also { it.awaitApplied(dohPolicy.currentConfig()) } },
+                client = { okHttpClient },
+                origin = site.origin,
                 dispatchers = dispatchers,
                 clock = clock,
             ),
@@ -434,18 +489,26 @@ class DefaultAppContainer(
                 canFallBackToSystem = true,
                 triesServersInOrder = true,
             ),
+            networkGeneration = networkGeneration,
             pausedForProxy = dohPolicy.pausedForProxy,
+            webAssist = webAssistSettings,
         )
     }
 
+    private val postResponseStore by lazy {
+        PostResponseDiagnosticStore(
+            appContext.getSharedPreferences("post-response-diagnostics-${site.name.lowercase()}", Context.MODE_PRIVATE),
+            clock,
+        )
+    }
+
+    private val postResponseDiagnostics by lazy {
+        PostResponseDiagnosticsInterceptor(ForumResponseDiagnostics(siteConfig, clock) { kind, record -> postResponseStore.save(record, kind) })
+    }
+
     /**
-     * 网络自检, wired to the two clients whose numbers are worth comparing.
-     *
-     * The forum's client and GitHub's, because the pair is what makes either number mean anything —
-     * see `ProbeTarget`. [gitHubClient] is deliberately the one used for the second probe rather than
-     * a client built here: it is routed as `THIRD_PARTY`, so a reader who chose `FORUM_ONLY` sees a
-     * proxied path and a direct one measured side by side, which is exactly the comparison that
-     * setting creates and the one nothing else in the app displays.
+     * The forum and update clients take their actual routes, so FORUM_ONLY proxy users see both
+     * paths measured separately. Saved post failures remain distinct from the home-page probe.
      */
     override val networkDiagnostics: NetworkDiagnostics by lazy {
         OkHttpNetworkDiagnostics(
@@ -476,6 +539,8 @@ class DefaultAppContainer(
                 )
             },
             dispatchers = dispatchers,
+            postResponses = postResponseStore,
+            webViewTrace = webViewNetworkState?.let { WebViewTraceReader(appContext, it) },
         )
     }
 
@@ -488,6 +553,7 @@ class DefaultAppContainer(
             .connectionPool(connectionPool)
             // 加密 DNS, or the platform resolver while it is off — see [AppDns].
             .dns(appDns)
+            .apply { smartRoute?.let { eventListenerFactory(it) } }
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             // A ProxySelector, not `.proxy(Proxy)`: consulted on every call rather than baked in once,
@@ -495,6 +561,8 @@ class DefaultAppContainer(
             // client rebuilt.
             .proxySelector(AppProxySelector(liveProxyConfig, ProxyClientKind.FORUM))
             .proxyAuthenticator(AppProxyAuthenticator(liveProxyConfig))
+            .addInterceptor(postResponseDiagnostics)
+            .addNetworkInterceptor(postResponseDiagnostics.connectionInterceptor)
             // Applied to page *and* image requests, which both have to look like the mobile site.
             .addInterceptor(
                 BrowserHeadersInterceptor(
@@ -506,8 +574,55 @@ class DefaultAppContainer(
             // A *network* interceptor, because it is about a hop the application layer never sees:
             // the `Referer` stamped above must not follow a redirect off the host it was addressed
             // to, or an image host that 302s to a CDN with hotlink protection refuses every image.
+            // Last of the application interceptors, so [postResponseDiagnostics] above it samples the
+            // decoded page: Cloudflare compresses HTML with Brotli for any client that asks.
+            .addInterceptor(BrotliInterceptor)
             .addNetworkInterceptor(CrossOriginRefererInterceptor())
             .build().let(::ownClient)
+    }
+
+    /** 代为加载 and 网页兼容模式 — off until the reader turns them on; see [DataStoreWebAssistSettings]. */
+    private val webAssistSettings by lazy { DataStoreWebAssistSettings(appContext.dnsDataStore) }
+
+    /** 代为加载's unseen web view — stopped before an account change and at shutdown. */
+    private val challengeSolver by lazy { WebViewChallengeSolver(appContext, siteConfig.markers) }
+    private val webRecovery by lazy { webAssistSettings.recovery.stateIn(appScope, SharingStarted.Eagerly, false) }
+    private val webFirst by lazy { webAssistSettings.webFirst.stateIn(appScope, SharingStarted.Eagerly, false) }
+
+    /**
+     * The forum's web views' route onto 加密 DNS and ECH — the visible ones and 代为加载's unseen one; see [WebViewDohRoute]. [okHttpClient]'s
+     * pool, DNS, jar, proxy and headers, without its failure records (a page the reader opened in
+     * the web view is not the app's read that failed) and without following redirects.
+     */
+    private val webViewDohRoute by lazy {
+        val client = okHttpClient.newBuilder()
+            .apply {
+                interceptors().remove(postResponseDiagnostics)
+                networkInterceptors().remove(postResponseDiagnostics.connectionInterceptor)
+            }
+            .cookieJar(CookieJar.NO_COOKIES)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+            .let(::ownClient)
+        // Paused with the account gate: while the session changes hands, site requests abort
+        // instead of being forwarded or handed back to Chromium's own network stack.
+        WebViewDohRoute(
+            client = client,
+            paused = { accountRequests.isPaused },
+            active = { effectiveDohConfig.value?.enabled == true },
+        )
+    }
+
+    init {
+        WebViewRequestRoute.bind(
+            owner = this,
+            prepare = { view -> webViewDohRoute.prepare(view) },
+            open = { view -> webViewDohRoute.open(view) },
+            close = { sessionGeneration -> webViewDohRoute.close(sessionGeneration) },
+        ) { request, fromWorker, sessionGeneration ->
+            webViewDohRoute.intercept(request, fromWorker, sessionGeneration)
+        }
     }
 
     /**
@@ -564,7 +679,21 @@ class DefaultAppContainer(
             lifetime.guard(
                 RetryingTransport(
                     DynamicSignTransport(
-                        CookieScrubbingTransport(OkHttpTransport(okHttpClient), sessionCookies),
+                        CookieScrubbingTransport(
+                            ChallengeRecoveringTransport(
+                                OkHttpTransport(okHttpClient),
+                                challengeSolver,
+                                siteConfig,
+                                clock,
+                                enabled = { webRecovery.value },
+                                webFirst = { webFirst.value },
+                            ) { sent, step ->
+                                val id = sent.headers[REQUEST_ID_HEADER] ?: return@ChallengeRecoveringTransport
+                                ForumResponseDiagnostics(siteConfig, clock) { _, _ -> }.requestKind("GET", sent.url)
+                                    ?.let { postResponseStore.noteRecovery(step.name, id, it) }
+                            },
+                            sessionCookies,
+                        ),
                         userAgent.value,
                     ),
                 ),
@@ -594,7 +723,7 @@ class DefaultAppContainer(
     }
 
     override val proxyConnectionTester: ProxyConnectionTester by lazy {
-        NetworkProxyConnectionTester(jsonClient)
+        NetworkProxyConnectionTester(userAgent.value, acceptLanguage, dispatchers)
     }
 
     /** The offline-first SSOT. Everything below reads from it; only the data sources write to it. */
@@ -629,7 +758,13 @@ class DefaultAppContainer(
             collectedPostMetaStore,
             historyAccounts = historyAccounts,
             showHomePinnedPosts = settingsRepository.settings.map { it.showHomePinnedPosts }.distinctUntilChanged(),
+            pins = PostPinWriter(jsonClient),
+            onCollectionChanged = { bookmarksSync.invalidate() },
         )
+    }
+
+    override val bookmarksSync: BookmarksSync by lazy {
+        BookmarksSync(userSpaceRepository, collectedPostMetaStore, offlineLibrary, clock, appScope, accountRequests)
     }
 
     override val collectedPostMetaStore: CollectedPostMetaStore by lazy {
@@ -719,7 +854,7 @@ class DefaultAppContainer(
         RoomOfflineLibrary(
             dao = database.offlineDao(),
             remote = remotePosts,
-            files = AndroidOfflineFileStore.of(appContext.filesDir),
+            files = offlineFiles,
             // The app's own client, so a stored picture arrives under the same cookies and headers
             // as one on screen — see [OkHttpOfflineImageSource]. Lazily, because building it starts
             // the proxy machinery and a graph that never downloads anything should not pay for that.
@@ -855,31 +990,69 @@ class DefaultAppContainer(
             ).build().let(::ownClient)
     }
 
+    /** cAuth grants access despite being a GET; never follow redirects or auto-retry it. */
+    private val forumAuthorizationHttp by lazy {
+        val forumClient = ownClient(okHttpClient.newBuilder().followRedirects(false).retryOnConnectionFailure(false).build())
+        accountRequests.guard(
+            lifetime.guard(CookieScrubbingTransport(OkHttpTransport(forumClient), sessionCookies)),
+        )
+    }
+
     override val imageHostRepository: ImageHostRepository by lazy {
+        val supportsNodeImageAuth = site == Site.NODESEEK
         DefaultImageHostRepository(
             settings = DataStoreImageHostSettings(appContext.imageHostDataStore, KeystoreSecretCipher()),
             // Not wrapped in `DynamicSignTransport`: that signature is NodeSeek's, and these are six
             // third parties. [transport] is the forum's.
             http = OkHttpTransport(imageHostClient),
             dispatchers = dispatchers,
+            forumAuthorizationHttp = if (supportsNodeImageAuth) forumAuthorizationHttp else null,
+            createNodeImageAuthSession = if (supportsNodeImageAuth) {
+                { createOkHttpNodeImageAuthSession(imageHostClient) }
+            } else {
+                null
+            },
+        )
+    }
+
+    override val vpsCalculatorRepository: VpsCalculatorRepository by lazy {
+        DefaultVpsCalculatorRepository(
+            dataStore = appContext.vpsCalculatorDataStore,
+            http = lifetime.guard(OkHttpTransport(imageHostClient)),
+            dispatchers = dispatchers,
+            clock = clock,
+        )
+    }
+
+    override val probeRepository by lazy {
+        val client = ownClient(
+            imageHostClient.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .retryOnConnectionFailure(false)
+                .build(),
+        )
+        DefaultProbeRepository(
+            dataStore = appContext.probeDataStore,
+            http = lifetime.guard(OkHttpTransport(client)),
+            clock = clock,
+            dispatchers = dispatchers,
+            credentials = DataStoreProbeCredentialStore(appContext.probeCredentialsDataStore, KeystoreSecretCipher()),
         )
     }
 
     override val mailRepository: MailRepository by lazy {
         // A 307/308 must never forward the provider's signed payload to another origin.
-        val mailClient = ownClient(imageHostClient.newBuilder().cookieJar(SeekMailCookieJar(cookieStore)).followRedirects(false).retryOnConnectionFailure(false).build())
-        val forumClient = ownClient(okHttpClient.newBuilder().followRedirects(false).retryOnConnectionFailure(false).build())
+        val apiClient = ownClient(imageHostClient.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build())
+        val mailClient = ownClient(apiClient.newBuilder().cookieJar(SeekMailCookieJar(cookieStore)).build())
         DefaultMailRepository(
             credentials = DataStoreMailCredentialStore(appContext.mailDataStore, KeystoreSecretCipher()),
             clock = clock,
-            http = OkHttpTransport(imageHostClient),
+            http = OkHttpTransport(apiClient),
             dispatchers = dispatchers,
             sessionCookies = cookieStore,
             sessionHttp = OkHttpTransport(mailClient),
-            // cAuth grants access despite being a GET; do not put RetryingTransport around it.
-            authorizationHttp = accountRequests.guard(
-                lifetime.guard(CookieScrubbingTransport(OkHttpTransport(forumClient), sessionCookies)),
-            ),
+            authorizationHttp = forumAuthorizationHttp,
         )
     }
 
@@ -927,11 +1100,16 @@ class DefaultAppContainer(
             ),
             currentProfile = { profileRepository.profile(refresh = it) },
             stopPlatformRequests = {
+                challengeSolver.stop()
+                webViewDohRoute.invalidate()
                 val opened = synchronized(clients) { clients.toList() }
                 opened.forEach { it.dispatcher.cancelAll() }
                 withTimeout(10_000) {
                     while (opened.any { it.dispatcher.runningCallsCount() > 0 }) delay(20)
                 }
+                // After the calls are cancelled: a call's end is not its intercept's, which still
+                // has the answer's cookies to hand over — see [WebViewDohRoute.stop].
+                webViewDohRoute.stop()
                 NotificationManagerCompat.from(appContext).cancelAll()
             },
             scope = CoroutineScope(appScope.coroutineContext + dispatchers.main),

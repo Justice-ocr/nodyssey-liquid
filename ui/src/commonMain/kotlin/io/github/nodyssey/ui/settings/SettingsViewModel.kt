@@ -22,10 +22,15 @@ import io.github.nodyssey.data.proxy.ProxySettings
 import io.github.nodyssey.data.proxy.ProxyType
 import io.github.nodyssey.data.proxy.routes
 import io.github.nodyssey.data.session.SessionRepository
+import io.github.nodyssey.data.settings.AccountBadgeStyle
 import io.github.nodyssey.data.settings.AppLanguage
+import io.github.nodyssey.data.settings.DisplayDensity
+import io.github.nodyssey.data.settings.NestedReplyMode
+import io.github.nodyssey.data.settings.PadLayoutMode
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.data.settings.ReadMarkStyle
 import io.github.nodyssey.data.settings.ReportFormat
+import io.github.nodyssey.data.settings.ScrollDamping
 import io.github.nodyssey.data.settings.SettingsRepository
 import io.github.nodyssey.data.settings.ThemeMode
 import io.github.nodyssey.data.settings.UserSettings
@@ -190,12 +195,32 @@ class SettingsViewModel(
         viewModelScope.launch { settings.setOneHandMode(value) }
     }
 
+    fun setSharedElementTransition(value: Boolean) {
+        viewModelScope.launch { settings.setSharedElementTransition(value) }
+    }
+
     fun setPredictiveBack(value: Boolean) {
         viewModelScope.launch { settings.setPredictiveBack(value) }
     }
 
     fun setPostReplyStyle(value: PostReplyStyle) {
         viewModelScope.launch { settings.setPostReplyStyle(value) }
+    }
+
+    fun setNestedReplyMode(value: NestedReplyMode) {
+        viewModelScope.launch { settings.setNestedReplyMode(value) }
+    }
+
+    fun setReplyActionsSpread(value: Boolean) {
+        viewModelScope.launch { settings.setReplyActionsSpread(value) }
+    }
+
+    fun setAccountBadgeStyle(value: AccountBadgeStyle) {
+        viewModelScope.launch { settings.setAccountBadgeStyle(value) }
+    }
+
+    fun setHideUserSignatures(value: Boolean) {
+        viewModelScope.launch { settings.setHideUserSignatures(value) }
     }
 
     fun setShowAuthorAccountInfo(value: Boolean) {
@@ -212,6 +237,18 @@ class SettingsViewModel(
 
     fun setDisplayRefreshRate(value: Int) {
         viewModelScope.launch { settings.setDisplayRefreshRate(value) }
+    }
+
+    fun setPadLayoutMode(value: PadLayoutMode) {
+        viewModelScope.launch { settings.setPadLayoutMode(value) }
+    }
+
+    fun setDisplayDensity(value: DisplayDensity) {
+        viewModelScope.launch { settings.setDisplayDensity(value) }
+    }
+
+    fun setScrollDamping(value: ScrollDamping) {
+        viewModelScope.launch { settings.setScrollDamping(value) }
     }
 
     fun setFontScale(value: Float) {

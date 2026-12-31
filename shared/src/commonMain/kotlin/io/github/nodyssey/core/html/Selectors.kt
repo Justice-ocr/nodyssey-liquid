@@ -1,6 +1,15 @@
 package io.github.nodyssey.core.html
 
+import com.fleeksoft.ksoup.select.Evaluator
+import com.fleeksoft.ksoup.select.Selector
 import io.github.plaza.core.net.CLOUDFLARE_CHALLENGE_MARKERS
+
+/** Compile once per page, not once per row. Ksoup evaluators keep mutable traversal state. */
+internal class PageSelectors {
+    private val compiled = mutableMapOf<String, Evaluator>()
+
+    operator fun get(css: String): Evaluator = compiled.getOrPut(css) { Selector.evaluatorOf(css) }
+}
 
 /**
  * Every CSS selector that depends on NodeSeek's markup. When the site changes its templates this
@@ -8,11 +17,20 @@ import io.github.plaza.core.net.CLOUDFLARE_CHALLENGE_MARKERS
  */
 object Selectors {
 
+    const val CF_EMAIL_ATTRIBUTE = "data-cfemail"
+    const val CF_EMAIL_PLACEHOLDER = "[$CF_EMAIL_ATTRIBUTE]"
+
     // Safe text conversion for email HTML; these depend on HTML semantics rather than forum markup.
     const val MAIL_ACTIVE_CONTENT = "script,style,iframe,object,embed,svg,form,input,noscript,template,head"
     const val MAIL_LINK = "a[href]"
     const val MAIL_BLOCK = "p,div,section,article,header,footer,h1,h2,h3,h4,h5,h6,li,tr,blockquote,pre,hr"
     const val MAIL_CELL = "td,th"
+    const val MAIL_HTML_DISCARDED = "script,iframe,frame,frameset,object,embed,svg,math,form,noscript,template,video,audio,canvas"
+    const val MAIL_HTML_IMAGE = "img[src]"
+    const val MAIL_HTML_PENDING_IMAGE = "img[data-mail-image]"
+    const val MAIL_HTML_READABLE = "img[src],img[data-mail-image],img[alt]"
+    const val MAIL_HTML_STYLED = "[style]"
+    const val MAIL_HTML_STYLE = "style"
 
     // --- Topic list ---------------------------------------------------------
     const val LIST_ITEM = "ul.post-list > li.post-list-item"
@@ -84,6 +102,8 @@ object Selectors {
     const val DETAIL_AWARD_CORNER = "div.nsk-post-wrapper div.award-corner"
 
     // --- One post body or comment ------------------------------------------
+    const val CONTENT_MEDIA = "iframe,video"
+    const val CONTENT_MEDIA_SOURCE = "source[src]"
     const val CONTENT_AVATAR = "div.avatar-wrapper img"
     const val CONTENT_AUTHOR = "a.author-name"
     const val CONTENT_POSTER_BADGE = "div.author-info .is-poster"
@@ -97,7 +117,7 @@ object Selectors {
 
     /**
      * 置顶 on a floor: a bare pin ahead of the floor number, the site's mark for a comment a
-     * moderator pinned.
+     * thread author pinned.
      *
      * `<svg title="置顶" class="iconpark-icon pined-comment-badge"><use href="#pin"></use></svg>`,
      * inside `div.floor-link-wrapper`. Captured on 2026-11-02 from `/post-1026936-1`, where #2
@@ -106,6 +126,7 @@ object Selectors {
      * same way the blob's `pined` field is, and is matched as written.
      */
     const val CONTENT_PINNED_BADGE = "div.floor-link-wrapper svg.pined-comment-badge"
+    const val CONTENT_HOT_BADGE = "div.floor-link-wrapper .hot-badge"
 
     const val CONTENT_ARTICLE = "article.post-content"
     const val CONTENT_SIGNATURE = "div.signature"
@@ -259,4 +280,41 @@ object Selectors {
      * softens to a 200.
      */
     val RATE_LIMIT_MARKERS = listOf("每隔2秒可以操作一次")
+
+    /**
+     * NodeSeek's own browser security check — the site's, not Cloudflare's.
+     *
+     * Seen in the wild as a ~1.6 KB page the Cloudflare edge serves as a bare 403 (`Server:
+     * cloudflare`, `cfOrigin=0`, no `cf-mitigated`), in two variants: a Chinese one reading
+     * 「正在进行安全检查 / 请稍候，我们正在验证您的浏览器请求是否合法。」 — whose iOS paragraph adds
+     * 「不支持iOS的应用内嵌浏览器」 — and an English duck page reading "Security Check / Please
+     * wait a moment...". Native requests are refused for as long as the site leaves the check on;
+     * Android's in-app WebView passes it, iOS's is the one the page names. Whether passing it in the
+     * web view leaves anything the native stack can carry is the open question the network-check
+     * screen's 出口对比 and cookie-name records exist to answer — see
+     * [io.github.plaza.core.net.PageMarkers.siteSecurityCheck].
+     */
+    val SITE_SECURITY_CHECK_MARKERS = listOf(
+        "正在进行安全检查",
+        "验证您的浏览器请求是否合法",
+        "不支持iOS的应用内嵌浏览器",
+    )
+
+    /**
+     * The duck page's English half — generic waiting-room wording rather than the site's own, which
+     * is why [io.github.plaza.core.net.PageMarkers.siteSecurityCheckGeneric] only counts it when no
+     * Cloudflare signal is present at all.
+     */
+    val SITE_SECURITY_CHECK_GENERIC_MARKERS = listOf(
+        "Security Check",
+        "Please wait a moment...",
+    )
+
+    /**
+     * The 1664 B edge 403 the site served from 2026-12-04, as Network Check summarised it — the
+     * shape [io.github.plaza.core.net.PageMarkers.siteSecurityCheckSummary] compares against.
+     */
+    val SITE_SECURITY_CHECK_SUMMARIES = listOf(
+        "NodeSeek | security check",
+    )
 }
