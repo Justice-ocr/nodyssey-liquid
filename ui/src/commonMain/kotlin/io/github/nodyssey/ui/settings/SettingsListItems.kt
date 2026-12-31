@@ -12,10 +12,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,12 +35,13 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.nodyssey.ui.common.MediumButton
 import io.github.nodyssey.ui.common.MediumButtonStyle
-import io.github.nodyssey.ui.common.SelectableMenuItem
 import io.github.plaza.designsys.component.GroupCard
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.GroupedRow
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.PlazaFieldDefaults
+import io.github.plaza.designsys.component.PlazaIcon
+import io.github.plaza.designsys.component.SelectableMenuItem
 import io.github.plaza.designsys.component.groupedRowTitleStyle
 import io.github.plaza.designsys.theme.Spacing
 
@@ -122,12 +125,14 @@ internal fun SettingsBlock(
  */
 @Composable
 internal fun <T> SettingsMenuRow(
-    icon: ImageVector,
+    icon: ImageVector?,
     title: String,
-    subtitle: String,
+    subtitle: String?,
     choices: List<Pair<T, String>>,
     selected: T,
     onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    first: Boolean = false,
     last: Boolean = false,
     enabled: Boolean = true,
     menuIcon: ImageVector = Icons.Default.ArrowDropDown,
@@ -140,13 +145,15 @@ internal fun <T> SettingsMenuRow(
         title = title,
         subtitle = subtitle,
         value = value,
+        modifier = modifier,
+        first = first,
         last = last,
         enabled = enabled,
         onClick = { expanded = true },
         showChevron = false,
         trailing = {
             Box {
-                Icon(menuIcon, contentDescription = null)
+                PlazaIcon(menuIcon, contentDescription = null)
                 DropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
                     choices.forEachIndexed { index, (choice, label) ->
                         SelectableMenuItem(
@@ -203,7 +210,7 @@ internal fun SettingsTextField(
         visualTransformation = visualTransformation,
         supportingText = supportingText?.let { { Text(it) } },
         shape = PlazaFieldDefaults.shape,
-        colors = PlazaFieldDefaults.colors(inCard = true),
+        colors = PlazaFieldDefaults.colors(),
     )
 }
 
@@ -234,4 +241,25 @@ internal fun SettingsTestSaveButtons(
             Text(saveLabel)
         }
     }
+}
+
+/** The number next to the title shows the size, so the track needs no tick marks. */
+@Composable
+internal fun SettingsSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    modifier: Modifier = Modifier,
+) {
+    val state = remember(steps, valueRange) { SliderState(value, steps, valueRange) }
+    state.value = value
+    Slider(
+        state = state,
+        onValueChange = onValueChange,
+        onValueChangeFinished = onValueChangeFinished,
+        modifier = modifier,
+        track = { SliderDefaults.Track(sliderState = it, drawStopIndicator = null, drawTick = { _, _ -> }) },
+    )
 }

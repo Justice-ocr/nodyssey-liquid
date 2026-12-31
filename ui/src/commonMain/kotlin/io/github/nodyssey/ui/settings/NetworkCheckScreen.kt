@@ -11,13 +11,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -34,8 +32,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.nodyssey.data.diagnostics.AppIdentity
 import io.github.nodyssey.data.diagnostics.DeviceIdentity
+import io.github.nodyssey.data.diagnostics.EgressComparison
+import io.github.nodyssey.data.diagnostics.EgressFailure
+import io.github.nodyssey.data.diagnostics.EgressSide
+import io.github.nodyssey.data.diagnostics.IpFamily
 import io.github.nodyssey.data.diagnostics.NetworkEnvironment
 import io.github.nodyssey.data.diagnostics.NetworkTransport
+import io.github.nodyssey.data.diagnostics.PostResponseDiagnostic
 import io.github.nodyssey.data.diagnostics.ProbeResult
 import io.github.nodyssey.data.diagnostics.ProbeStage
 import io.github.nodyssey.data.diagnostics.ProbeTiming
@@ -49,8 +52,10 @@ import io.github.nodyssey.data.diagnostics.formatRate
 import io.github.nodyssey.data.proxy.ProxyConnectionFailure
 import io.github.nodyssey.data.proxy.ProxyType
 import io.github.nodyssey.ui.common.MediumButton
+import io.github.nodyssey.ui.login.WebViewInspection
+import io.github.nodyssey.ui.login.WebViewInspectionTool
+import io.github.nodyssey.ui.login.webViewInspectionTool
 import io.github.nodyssey.ui.resources.Res
-import io.github.nodyssey.ui.resources.action_back
 import io.github.nodyssey.ui.resources.network_check_app_none
 import io.github.nodyssey.ui.resources.network_check_app_version
 import io.github.nodyssey.ui.resources.network_check_clearance
@@ -74,6 +79,17 @@ import io.github.nodyssey.ui.resources.network_check_ech_invalid
 import io.github.nodyssey.ui.resources.network_check_ech_policy
 import io.github.nodyssey.ui.resources.network_check_ech_unchecked
 import io.github.nodyssey.ui.resources.network_check_ech_valid
+import io.github.nodyssey.ui.resources.network_check_egress_different
+import io.github.nodyssey.ui.resources.network_check_egress_failed
+import io.github.nodyssey.ui.resources.network_check_egress_failure_network
+import io.github.nodyssey.ui.resources.network_check_egress_failure_timeout
+import io.github.nodyssey.ui.resources.network_check_egress_failure_unavailable
+import io.github.nodyssey.ui.resources.network_check_egress_failure_unreadable
+import io.github.nodyssey.ui.resources.network_check_egress_incomparable
+import io.github.nodyssey.ui.resources.network_check_egress_native
+import io.github.nodyssey.ui.resources.network_check_egress_same
+import io.github.nodyssey.ui.resources.network_check_egress_same_address
+import io.github.nodyssey.ui.resources.network_check_egress_webview
 import io.github.nodyssey.ui.resources.network_check_failed
 import io.github.nodyssey.ui.resources.network_check_failure_codes
 import io.github.nodyssey.ui.resources.network_check_first_byte
@@ -86,6 +102,21 @@ import io.github.nodyssey.ui.resources.network_check_native_ech
 import io.github.nodyssey.ui.resources.network_check_no
 import io.github.nodyssey.ui.resources.network_check_os
 import io.github.nodyssey.ui.resources.network_check_pending
+import io.github.nodyssey.ui.resources.network_check_post_failure_available_cookies
+import io.github.nodyssey.ui.resources.network_check_post_failure_body
+import io.github.nodyssey.ui.resources.network_check_post_failure_clear
+import io.github.nodyssey.ui.resources.network_check_post_failure_connection
+import io.github.nodyssey.ui.resources.network_check_post_failure_final
+import io.github.nodyssey.ui.resources.network_check_post_failure_headers
+import io.github.nodyssey.ui.resources.network_check_post_failure_hint
+import io.github.nodyssey.ui.resources.network_check_post_failure_none
+import io.github.nodyssey.ui.resources.network_check_post_failure_page
+import io.github.nodyssey.ui.resources.network_check_post_failure_received_cookies
+import io.github.nodyssey.ui.resources.network_check_post_failure_recovery
+import io.github.nodyssey.ui.resources.network_check_post_failure_request
+import io.github.nodyssey.ui.resources.network_check_post_failure_sent_cookies
+import io.github.nodyssey.ui.resources.network_check_post_failure_time
+import io.github.nodyssey.ui.resources.network_check_post_failure_title
 import io.github.nodyssey.ui.resources.network_check_proxy
 import io.github.nodyssey.ui.resources.network_check_proxy_forum_only
 import io.github.nodyssey.ui.resources.network_check_proxy_local
@@ -96,6 +127,8 @@ import io.github.nodyssey.ui.resources.network_check_rate_immeasurable
 import io.github.nodyssey.ui.resources.network_check_rerun
 import io.github.nodyssey.ui.resources.network_check_reused
 import io.github.nodyssey.ui.resources.network_check_running
+import io.github.nodyssey.ui.resources.network_check_search_failure_title
+import io.github.nodyssey.ui.resources.network_check_section_egress
 import io.github.nodyssey.ui.resources.network_check_section_environment
 import io.github.nodyssey.ui.resources.network_check_section_forum
 import io.github.nodyssey.ui.resources.network_check_section_updates
@@ -113,6 +146,7 @@ import io.github.nodyssey.ui.resources.network_check_summary_updates
 import io.github.nodyssey.ui.resources.network_check_title
 import io.github.nodyssey.ui.resources.network_check_tls
 import io.github.nodyssey.ui.resources.network_check_tls_implementation
+import io.github.nodyssey.ui.resources.network_check_total_time
 import io.github.nodyssey.ui.resources.network_check_transport
 import io.github.nodyssey.ui.resources.network_check_transport_cellular
 import io.github.nodyssey.ui.resources.network_check_transport_ethernet
@@ -123,6 +157,10 @@ import io.github.nodyssey.ui.resources.network_check_vpn
 import io.github.nodyssey.ui.resources.network_check_vpn_off
 import io.github.nodyssey.ui.resources.network_check_vpn_on
 import io.github.nodyssey.ui.resources.network_check_web_view
+import io.github.nodyssey.ui.resources.network_check_web_view_cookie_names
+import io.github.nodyssey.ui.resources.network_check_webview_inspect_subtitle_chrome
+import io.github.nodyssey.ui.resources.network_check_webview_inspect_subtitle_safari
+import io.github.nodyssey.ui.resources.network_check_webview_inspect_title
 import io.github.nodyssey.ui.resources.network_check_yes
 import io.github.nodyssey.ui.resources.proxy_test_failure_connection
 import io.github.nodyssey.ui.resources.proxy_test_failure_dns
@@ -132,20 +170,25 @@ import io.github.nodyssey.ui.resources.proxy_test_failure_timeout
 import io.github.nodyssey.ui.resources.proxy_test_failure_tls
 import io.github.nodyssey.ui.resources.proxy_type_http
 import io.github.nodyssey.ui.resources.proxy_type_socks
+import io.github.plaza.designsys.component.AdaptiveTopBar
+import io.github.plaza.designsys.component.GlassAction
+import io.github.plaza.designsys.component.GroupedRow
 import io.github.plaza.designsys.component.IconBadge
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerDivider
-import io.github.plaza.designsys.component.OneHandTopAppBar
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.SectionLabel
 import io.github.plaza.designsys.component.SectionNotes
+import io.github.plaza.designsys.component.TopBarAction
 import io.github.plaza.designsys.component.rememberClipboardCopy
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.readableWidth
 import org.jetbrains.compose.resources.stringResource
+import kotlin.time.Instant
 
 @Composable
 fun NetworkCheckRoute(
@@ -158,6 +201,7 @@ fun NetworkCheckRoute(
         state = state,
         onBack = onBack,
         onRerun = viewModel::run,
+        onClearFailures = viewModel::clearFailures,
         modifier = modifier,
     )
 }
@@ -180,6 +224,7 @@ fun NetworkCheckScreen(
     onBack: () -> Unit,
     onRerun: () -> Unit,
     modifier: Modifier = Modifier,
+    onClearFailures: () -> Unit = {},
 ) {
     val appBarState = rememberOneHandAppBarState()
     val sections = checkSections(state)
@@ -190,27 +235,23 @@ fun NetworkCheckScreen(
     Scaffold(
         modifier = modifier.nestedScroll(appBarState.nestedScrollConnection),
         topBar = {
-            OneHandTopAppBar(
+            AdaptiveTopBar(
                 title = stringResource(Res.string.network_check_title),
                 state = appBarState,
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(Res.string.action_back),
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = { copy(copyLabel, sections.asShareText(), copied) },
-                        // Copying a half-finished report would put numbers next to 「…」 in a
-                        // thread and read as measurements that came back empty.
-                        enabled = !state.running,
-                    ) {
-                        Icon(PlazaIcons.ContentCopy, contentDescription = copyLabel)
-                    }
-                },
+                onBack = onBack,
+                actions = listOf(
+                    TopBarAction(
+                        glass = GlassAction(
+                            label = copyLabel,
+                            onClick = { copy(copyLabel, sections.asShareText(), copied) },
+                            symbol = "doc.on.doc",
+                            // Copying a half-finished report would put numbers next to 「…」 in a
+                            // thread and read as measurements that came back empty.
+                            enabled = !state.running,
+                        ),
+                        icon = PlazaIcons.ContentCopy,
+                    ),
+                ),
             )
         },
     ) { padding ->
@@ -234,6 +275,30 @@ fun NetworkCheckScreen(
                 }
             }
 
+            // Not part of the report sections: it is a control, not a measurement, and the share
+            // text must not carry it.
+            if (webViewInspectionTool != WebViewInspectionTool.NONE) {
+                val inspectionEnabled by WebViewInspection.enabled.collectAsStateWithLifecycle()
+                SectionLabel(stringResource(Res.string.network_check_webview_inspect_title))
+                SettingsGroup {
+                    GroupedRow(
+                        title = stringResource(Res.string.network_check_webview_inspect_title),
+                        subtitle = stringResource(
+                            if (webViewInspectionTool == WebViewInspectionTool.CHROME) {
+                                Res.string.network_check_webview_inspect_subtitle_chrome
+                            } else {
+                                Res.string.network_check_webview_inspect_subtitle_safari
+                            },
+                        ),
+                        first = true,
+                        last = true,
+                        checked = inspectionEnabled,
+                        onCheckedChange = { WebViewInspection.setEnabled(it) },
+                        showChevron = false,
+                    )
+                }
+            }
+
             MediumButton(
                 onClick = onRerun,
                 enabled = !state.running,
@@ -243,10 +308,17 @@ fun NetworkCheckScreen(
                 Text(stringResource(if (state.running) Res.string.network_check_running else Res.string.network_check_rerun))
             }
 
+            if (state.postFailure != null || state.searchFailure != null) {
+                TextButton(onClick = onClearFailures, enabled = !state.running, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(Res.string.network_check_post_failure_clear))
+                }
+            }
+
             SectionNotes(
                 title = stringResource(Res.string.network_check_hint_title),
                 lines =
                 listOf(
+                    stringResource(Res.string.network_check_post_failure_hint),
                     stringResource(Res.string.network_check_hint_layers),
                     stringResource(Res.string.network_check_hint_custom_tab),
                     stringResource(Res.string.network_check_hint_scope),
@@ -290,8 +362,8 @@ private fun CheckSummaryCard(state: NetworkCheckUiState) {
             ) {
                 when {
                     state.running || forum == null -> PlazaSpinner(strokeWidth = 2.dp, size = 20.dp)
-                    failed -> Icon(PlazaIcons.ErrorCircle, contentDescription = null)
-                    else -> Icon(Icons.Default.CheckCircle, contentDescription = null)
+                    failed -> PlazaIcon(PlazaIcons.ErrorCircle, contentDescription = null)
+                    else -> PlazaIcon(Icons.Default.CheckCircle, contentDescription = null)
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -313,12 +385,22 @@ private fun CheckSummaryCard(state: NetworkCheckUiState) {
  * there is nothing to tap — so a whole section fits a screenshot.
  */
 @Composable
-private fun CheckLineRow(
+internal fun CheckLineRow(
     line: CheckLine,
     first: Boolean,
 ) {
     Column {
         if (!first) LayerDivider(startInset = Spacing.lg)
+        if (line.stacked) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(line.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(line.value, style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp), color = MaterialTheme.colorScheme.onSurface)
+            }
+            return@Column
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -344,10 +426,11 @@ private fun CheckLineRow(
 }
 
 /** One label-and-value line. [alert] is "look at this one", not "this is broken". */
-private data class CheckLine(
+internal data class CheckLine(
     val label: String,
     val value: String,
     val alert: Boolean = false,
+    val stacked: Boolean = false,
 )
 
 private data class CheckSection(
@@ -375,9 +458,123 @@ private fun List<CheckSection>.asShareText(): String =
 private fun checkSections(state: NetworkCheckUiState): List<CheckSection> =
     buildList {
         state.environment?.let { add(environmentSection(it)) }
+        add(failureSection(stringResource(Res.string.network_check_post_failure_title), state.postFailure))
+        add(failureSection(stringResource(Res.string.network_check_search_failure_title), state.searchFailure))
         add(probeSection(stringResource(Res.string.network_check_section_forum), state.forum))
         add(probeSection(stringResource(Res.string.network_check_section_updates), state.updates))
+        state.egress?.let { add(egressSection(it)) }
     }
+
+/**
+ * 出口对比 — one line per stack, then the verdict the whole section exists for. The IP itself never
+ * appears: [EgressComparison] has already dropped it, and what is left is fixed-shape tokens.
+ */
+@Composable
+private fun egressSection(comparison: EgressComparison): CheckSection =
+    CheckSection(
+        title = stringResource(Res.string.network_check_section_egress),
+        lines = listOf(
+            CheckLine(stringResource(Res.string.network_check_egress_native), egressSideText(comparison.native)),
+            CheckLine(stringResource(Res.string.network_check_egress_webview), egressSideText(comparison.webView)),
+            CheckLine(
+                stringResource(Res.string.network_check_egress_same_address),
+                stringResource(
+                    when (comparison.sameAddress) {
+                        true -> Res.string.network_check_egress_same
+                        false -> Res.string.network_check_egress_different
+                        null -> Res.string.network_check_egress_incomparable
+                    },
+                ),
+                alert = comparison.sameAddress == false,
+            ),
+        ),
+    )
+
+@Composable
+private fun egressSideText(side: EgressSide): String =
+    when (side) {
+        is EgressSide.Answered ->
+            listOfNotNull(
+                when (side.trace.ipFamily) {
+                    IpFamily.V4 -> "IPv4"
+                    IpFamily.V6 -> "IPv6"
+                    null -> null
+                },
+                side.trace.colo,
+                side.trace.country,
+                side.trace.httpVersion,
+                side.trace.tlsVersion,
+            ).joinToString(" · ").ifEmpty { "—" }
+
+        is EgressSide.Failed -> {
+            val reason = when (side.failure) {
+                EgressFailure.TIMEOUT -> stringResource(Res.string.network_check_egress_failure_timeout)
+                EgressFailure.HTTP -> "HTTP ${side.statusCode ?: "—"}"
+                EgressFailure.NETWORK -> stringResource(Res.string.network_check_egress_failure_network)
+                EgressFailure.UNREADABLE -> stringResource(Res.string.network_check_egress_failure_unreadable)
+                EgressFailure.UNAVAILABLE -> stringResource(Res.string.network_check_egress_failure_unavailable)
+            }
+            stringResource(Res.string.network_check_egress_failed, reason)
+        }
+    }
+
+@Composable
+private fun failureSection(title: String, record: PostResponseDiagnostic?): CheckSection =
+    CheckSection(
+        title = title,
+        lines = if (record == null) {
+            listOf(CheckLine(stringResource(Res.string.network_check_status), stringResource(Res.string.network_check_post_failure_none)))
+        } else {
+            listOfNotNull(
+                CheckLine(stringResource(Res.string.network_check_post_failure_time), Instant.fromEpochMilliseconds(record.recordedAtMillis).toString(), stacked = true),
+                CheckLine(stringResource(Res.string.network_check_status), "HTTP ${record.statusCode}", alert = true),
+                CheckLine(stringResource(Res.string.network_check_post_failure_request), record.requestedUrl, stacked = true),
+                CheckLine(stringResource(Res.string.network_check_post_failure_final), record.finalUrl, stacked = true),
+                CheckLine(
+                    stringResource(Res.string.network_check_post_failure_headers),
+                    "server=${record.server}; CF-Ray=${record.cfRay ?: "—"}; cf-mitigated-challenge=${record.cfMitigated}; cfOrigin=${record.cfOriginMillis?.let { "$it ms" } ?: "—"}",
+                    stacked = true,
+                ),
+                CheckLine(
+                    stringResource(Res.string.network_check_post_failure_body),
+                    "type=${record.contentType}; sample=${record.sampledBytes} B; features=${record.bodyFeatures.joinToString().ifEmpty { "—" }}",
+                    stacked = true,
+                ),
+                CheckLine(
+                    stringResource(
+                        if (record.availableCookieNames == null) {
+                            Res.string.network_check_post_failure_sent_cookies
+                        } else {
+                            Res.string.network_check_post_failure_available_cookies
+                        },
+                    ),
+                    (record.availableCookieNames ?: record.sentCookieNames).joinToString().ifEmpty { "—" },
+                    stacked = true,
+                ),
+                CheckLine(stringResource(Res.string.network_check_post_failure_received_cookies), record.receivedCookieNames.joinToString().ifEmpty { "—" }, stacked = true),
+                CheckLine(
+                    stringResource(Res.string.network_check_post_failure_recovery),
+                    listOfNotNull(
+                        record.recovery,
+                        "clearance_sent".takeIf { record.cfMitigated && "cf_clearance" in record.sentCookieNames },
+                    ).joinToString("; ").ifEmpty { "—" },
+                    stacked = true,
+                ),
+                record.pageSample?.let { CheckLine(stringResource(Res.string.network_check_post_failure_page), it, stacked = true) },
+                CheckLine(
+                    stringResource(Res.string.network_check_post_failure_connection),
+                    listOfNotNull(
+                        record.connectionEngine,
+                        record.remoteAddress,
+                        record.protocol,
+                        record.tlsVersion?.let { "TLS=$it" },
+                        record.routeEchBytes?.let { "route_ech_bytes=$it" },
+                    ).joinToString("; ").ifEmpty { "—" },
+                    stacked = true,
+                ),
+            )
+        },
+    )
 
 @Composable
 private fun environmentSection(environment: NetworkEnvironment): CheckSection {
@@ -389,7 +586,7 @@ private fun environmentSection(environment: NetworkEnvironment): CheckSection {
     val browsersDiffer = customTabs != null && browser != null && customTabs.packageId != browser.packageId
     return CheckSection(
         title = stringResource(Res.string.network_check_section_environment),
-        lines = listOf(
+        lines = listOfNotNull(
             // The phone first: a reader of the screenshot places every row under it against a model
             // and a ROM before reading any of them.
             CheckLine(
@@ -418,19 +615,17 @@ private fun environmentSection(environment: NetworkEnvironment): CheckSection {
             ),
             CheckLine(
                 label = stringResource(Res.string.network_check_vpn),
-                value = stringResource(
-                    if (environment.vpnActive) {
-                        Res.string.network_check_vpn_on
-                    } else {
-                        Res.string.network_check_vpn_off
-                    },
-                ),
-                alert = environment.vpnActive,
+                value = when (environment.vpnActive) {
+                    true -> stringResource(Res.string.network_check_vpn_on)
+                    false -> stringResource(Res.string.network_check_vpn_off)
+                    null -> "—"
+                },
+                alert = environment.vpnActive == true,
             ),
             CheckLine(
                 label = stringResource(Res.string.network_check_metered),
-                value = yesNo(environment.metered),
-                alert = environment.metered,
+                value = environment.metered?.let { yesNo(it) } ?: "—",
+                alert = environment.metered == true,
             ),
             CheckLine(
                 label = stringResource(Res.string.network_check_proxy),
@@ -476,6 +671,12 @@ private fun environmentSection(environment: NetworkEnvironment): CheckSection {
                 label = stringResource(Res.string.network_check_web_view),
                 value = appIdentityText(environment.session.webView),
             ),
+            environment.session.webViewCookieNames?.let { names ->
+                CheckLine(
+                    label = stringResource(Res.string.network_check_web_view_cookie_names),
+                    value = names.joinToString(" ").ifEmpty { stringResource(Res.string.network_check_cookie_names_none) },
+                )
+            },
         ),
     )
 }
@@ -566,18 +767,21 @@ private fun traceLines(trace: ProbeTrace?): List<CheckLine> {
 @Composable
 private fun timingLines(result: ProbeResult.Answered): List<CheckLine> {
     val timing = result.timing
+    val status = CheckLine(
+        label = stringResource(Res.string.network_check_status),
+        value = stringResource(Res.string.network_check_status_code, result.statusCode),
+        alert = result.statusCode !in 200..299,
+    )
+    val firstByteMillis = timing.firstByteMillis
+        ?: return listOf(status, CheckLine(stringResource(Res.string.network_check_total_time), formatMillis(timing.totalMillis)))
     val reused = stringResource(Res.string.network_check_reused)
     val rate = timing.bodyBytesPerSecond()
     return listOf(
-        CheckLine(
-            label = stringResource(Res.string.network_check_status),
-            value = stringResource(Res.string.network_check_status_code, result.statusCode),
-            alert = result.statusCode !in 200..299,
-        ),
+        status,
         CheckLine(stringResource(Res.string.network_check_dns), timing.dnsMillis.spanText(reused)),
         CheckLine(stringResource(Res.string.network_check_connect), timing.connectMillis.spanText(reused)),
         CheckLine(stringResource(Res.string.network_check_tls), timing.tlsMillis.spanText(reused)),
-        CheckLine(stringResource(Res.string.network_check_first_byte), formatMillis(timing.firstByteMillis)),
+        CheckLine(stringResource(Res.string.network_check_first_byte), formatMillis(firstByteMillis)),
         CheckLine(
             label = stringResource(Res.string.network_check_download),
             // Size and elapsed both, never the rate alone: a rate computed off a small body is
@@ -585,7 +789,7 @@ private fun timingLines(result: ProbeResult.Answered): List<CheckLine> {
             value = stringResource(
                 Res.string.network_check_download_value,
                 formatBytes(timing.bytes),
-                formatMillis(timing.totalMillis - timing.firstByteMillis),
+                formatMillis(timing.totalMillis - firstByteMillis),
             ),
         ),
         CheckLine(

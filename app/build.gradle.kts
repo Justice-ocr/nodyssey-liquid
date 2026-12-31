@@ -25,6 +25,62 @@ val hasReleaseSigning =
 // Opt-in personal distribution: retain the test app's ID so a release APK can replace it in place.
 // The build type remains release, so debug-only tools such as LeakCanary are not packaged.
 val echRelease = providers.gradleProperty("nodyssey.echRelease").orNull == "true"
+// Explicitly separate distribution: the upstream certificate is not available to a fork.
+val liquidRelease = providers.gradleProperty("nodyssey.liquidRelease").orNull == "true"
+
+/*
+ * The identity both development builds install under, `debug` and `devRelease` alike: a package of
+ * its own, so iterating on a phone never replaces the copy that is actually used there, or runs a
+ * migration against its database. The two are signed with different keys, and Android refuses to
+ * replace an APK with one whose signature differs; a separate id is what lets them coexist.
+ *
+ * `.debug` would be the obvious suffix and is taken — `echRelease` above ships the fork under it, so
+ * a debug build there collided with the very install it was meant to sit beside. Safe to suffix
+ * because nothing pins the package name: the manifest authorities are `${applicationId}`,
+ * `buildConfig` is off, AGP derives the instrumentation test id from this value, and the static
+ * shortcuts are generated per variant (`GenerateShortcuts` below). The launcher label that tells the
+ * two apart on the home screen is in `src/devIdentity/res`.
+ */
+val devApplicationIdSuffix = ".dev"
+
+/*
+ * Writes one variant's `res/xml/shortcuts.xml` from `src/main/res/xml/shortcuts.xml`, with
+ * `${applicationId}` replaced by that variant's applicationId. The generated directory takes
+ * precedence over `src/main/res`, whose copy stays a resource so that lint still sees the icons and
+ * labels the shortcuts name.
+ *
+ * A static shortcut's `targetPackage` has to be a literal — manifest placeholders do not reach
+ * resource files — and the app installs under three ids: `io.github.nodyssey`, the fork's
+ * `io.github.nodyssey.debug` (`echRelease`) and the development `.dev`. Hand-kept copies per build type
+ * covered only the build types, and `echRelease` is a property, so every published fork build shipped
+ * shortcuts naming a package that was not its own: the launcher answered that the app is not
+ * installed, or opened the official one where it sat beside it. Taking the id from AGP per variant
+ * means no build can name another package, and a template that writes one literally fails the build.
+ */
+abstract class GenerateShortcuts : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val template: RegularFileProperty
+
+    @get:Input
+    abstract val applicationId: Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val placeholder = "\${applicationId}"
+        val text = template.get().asFile.readText()
+        val packages = Regex("""android:targetPackage="([^"]*)"""").findAll(text).map { it.groupValues[1] }.toList()
+        check(packages.isNotEmpty() && packages.all { it == placeholder }) {
+            "Every android:targetPackage in ${template.get().asFile} must be $placeholder, found $packages"
+        }
+        val output = outputDirectory.get().asFile.resolve("xml/shortcuts.xml")
+        output.parentFile.mkdirs()
+        output.writeText(text.replace(placeholder, applicationId.get()))
+    }
+}
 
 // Local JVM tests need the desktop JNI binary, not the Android AAR's copy of the same classes.
 configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
@@ -62,13 +118,20 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = devApplicationIdSuffix
+        }
+
         release {
             // Null without the environment above, which leaves the release APK unsigned — the state
             // this project shipped 1.0.0 and 1.0.1 from. Assigned here rather than in
             // `plaza.android.application` because the config it names is declared just above, which
             // is after the convention plugin has already run.
             signingConfig = signingConfigs.findByName("release")
-            if (echRelease) {
+            if (liquidRelease) {
+                applicationIdSuffix = ".liquid"
+                isDebuggable = false
+            } else if (echRelease) {
                 applicationIdSuffix = ".debug"
                 isDebuggable = false
             }
@@ -97,6 +160,28 @@ android {
                 abiFilters += listOf("arm64-v8a", "armeabi-v7a")
             }
         }
+
+        /*
+         * The release build under the development identity, for what a debug build cannot show on a
+         * phone: scrolling, animation and recomposition only feel like the shipped app with R8,
+         * resource shrinking and a non-debuggable runtime, and `debug` has none of them and carries
+         * LeakCanary besides.
+         *
+         * Created here rather than beside `minified` in `plaza.android.application` so `initWith`
+         * copies this module's `release`, ABI filters included. Debug-signed, so it needs no keystore
+         * and replaces a `debug` install in place; profileable, so Studio's profiler can attach.
+         */
+        create("devRelease") {
+            initWith(getByName("release"))
+            applicationIdSuffix = devApplicationIdSuffix
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+            isProfileable = true
+        }
+    }
+
+    listOf("debug", "devRelease").forEach {
+        sourceSets[it].res.directories.add(file("src/devIdentity/res").path)
     }
 
     // Room's schema JSON moved to `:shared` with the `@Database` class in step A6, and
@@ -118,6 +203,17 @@ android {
     sourceSets["test"].kotlin.directories.add(
         project(":shared").projectDir.resolve("src/androidHostTest/kotlin/io/github/nodyssey/data/doubles").path,
     )
+}
+
+androidComponents {
+    onVariants { variant ->
+        val generateShortcuts =
+            tasks.register<GenerateShortcuts>("generate${variant.name.replaceFirstChar(Char::uppercaseChar)}Shortcuts") {
+                template.set(layout.projectDirectory.file("src/main/res/xml/shortcuts.xml"))
+                applicationId.set(variant.applicationId)
+            }
+        variant.sources.res?.addGeneratedSourceDirectory(generateShortcuts, GenerateShortcuts::outputDirectory)
+    }
 }
 
 dependencies {
@@ -167,11 +263,6 @@ dependencies {
     // The package names are androidx's either way, so not one import in this module changes; what
     // changes is that no module in the repository still asks for Compose by an Android-only
     // coordinate, which was the precondition for `ui/` moving into `commonMain` in step D1.
-    //
-    // Most of these are now named here only because this module *ships* them: what composes against
-    // them is `:ui`, and it names its own. They are kept rather than trimmed because this
-    // `constraints` block at the bottom is what pins three androidx versions above what the
-    // multiplatform pointers ask for, and a constraint governs the configuration it is declared on.
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
@@ -231,6 +322,7 @@ dependencies {
     implementation(libs.okhttp)
     // 加密 DNS: the `Dns` implementation behind `AppDns`. See `core/net/AppDns.kt`.
     implementation(libs.okhttp.dnsoverhttps)
+    implementation(libs.okhttp.brotli)
     // Standalone ECH for Android 8–16; Android 17 retains its native TLS implementation.
     implementation(libs.conscrypt.android)
     testImplementation(libs.conscrypt.openjdk)
@@ -261,6 +353,7 @@ dependencies {
     implementation(libs.coil.network.cache.control)
     // The site's generated default avatars are SVG served from a `.png` path.
     implementation(libs.coil.svg)
+    implementation(libs.androidsvg)
     /*
      * AVIF in software, for the phones whose own decoder cannot do it.
      *
@@ -273,25 +366,9 @@ dependencies {
      */
     implementation(libs.libavif.android)
 
-    /*
-     * The androidx versions underneath the multiplatform pointers.
-     *
-     * An `org.jetbrains.compose` artifact's Android variant is a 6KB aar whose `classes.jar` is 273
-     * bytes of nothing and whose only content is a dependency on the androidx artifact of the same
-     * name. So the swap above changes no class this app compiles against — but it does hand the
-     * choice of *which* androidx version to the pointer, and for three of them the pointer has been
-     * behind where this repository runs: material3 asks for 1.5.0-alpha27 against the catalog's
-     * alpha29, and the icons mirror for 1.7.6 against the 1.7.8 androidx stopped at. Adaptive asked
-     * for 1.3.0-beta02 against rc01 when B4 went in and has since caught up, so its line is idle for
-     * now. Unstated, B4 would have been a silent downgrade of three libraries.
-     *
-     * Constraints rather than dependencies, so what this module *names* is still the multiplatform
-     * coordinate. One line per group is enough: androidx publishes constraints on its siblings inside
-     * every module, so material3 brings `material3-adaptive-navigation-suite` with it and
-     * adaptive-navigation3 brings `adaptive`, `adaptive-layout` and `adaptive-navigation`.
-     */
+    // Keep the Android icons at their final release (the multiplatform artifact requests
+    // 1.7.6). Adaptive has a separate release line from Compose UI and Material 3.
     constraints {
-        implementation(libs.androidx.compose.material3)
         implementation(libs.androidx.material3.adaptive.navigation3)
         implementation(libs.androidx.compose.material.icons.core)
     }

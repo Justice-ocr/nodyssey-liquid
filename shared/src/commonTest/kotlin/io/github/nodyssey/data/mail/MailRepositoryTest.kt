@@ -26,7 +26,7 @@ class MailRepositoryTest {
             answer = { httpResponse("""{"data":[$MAIL_JSON],"pagination":{"total":43,"limit":20,"offset":40}}""") }
         }
         val client = SeekMailClient(transport)
-        val page = client.inbox("sk_live_example", mailboxId = 7, offset = 40)
+        val page = client.list("sk_live_example", mailboxId = 7, offset = 40)
         assertEquals("https://seek.li/openapi/v1/mails?mailbox_id=7&folder=inbox&limit=20&offset=40", transport.requests.single().url)
         assertEquals("Bearer sk_live_example", transport.requests.single().headers["Authorization"])
         assertEquals(41, page.nextOffset)
@@ -38,9 +38,9 @@ class MailRepositoryTest {
         val transport = MailTestTransport()
         val client = SeekMailClient(transport)
         transport.answer = { httpResponse("""{"data":[],"pagination":{"total":43,"limit":20,"offset":40}}""") }
-        assertEquals(null, client.inbox("key", 7, 40).nextOffset)
+        assertEquals(null, client.list("key", 7, 40).nextOffset)
         transport.answer = { httpResponse("""{"data":[$MAIL_JSON],"pagination":{"total":1,"limit":20,"offset":0}}""") }
-        assertEquals(MailError.INVALID_RESPONSE, assertFailsWith<MailException> { client.inbox("key", 9, 0) }.error)
+        assertEquals(MailError.INVALID_RESPONSE, assertFailsWith<MailException> { client.list("key", 9, 0) }.error)
         transport.answer = { httpResponse("""{"data":$MAIL_JSON}""") }
         assertEquals(MailError.NOT_FOUND, assertFailsWith<MailException> { client.detail("key", 9, 21) }.error)
     }
@@ -52,12 +52,12 @@ class MailRepositoryTest {
         }
         val client = SeekMailClient(transport)
 
-        assertEquals(MailPage(emptyList(), nextOffset = null, total = 0), client.inbox("sk_live_example", 7, 0))
+        assertEquals(MailPage(emptyList(), nextOffset = null, total = 0), client.list("sk_live_example", 7, 0))
 
         transport.answer = { httpResponse("""{"data":null,"pagination":{"total":1,"limit":20,"offset":0}}""") }
-        assertEquals(MailError.INVALID_RESPONSE, assertFailsWith<MailException> { client.inbox("sk_live_example", 7, 0) }.error)
+        assertEquals(MailError.INVALID_RESPONSE, assertFailsWith<MailException> { client.list("sk_live_example", 7, 0) }.error)
         transport.answer = { httpResponse("""{"pagination":{"total":0,"limit":20,"offset":0}}""") }
-        assertEquals(MailError.INVALID_RESPONSE, assertFailsWith<MailException> { client.inbox("sk_live_example", 7, 0) }.error)
+        assertEquals(MailError.INVALID_RESPONSE, assertFailsWith<MailException> { client.list("sk_live_example", 7, 0) }.error)
     }
 
     @Test
@@ -165,7 +165,7 @@ class MailRepositoryTest {
                 }
             }
         }
-        val store = MemoryMailCredentials("sk_live_example")
+        val store = MemoryMailCredentials("sk_live_example").apply { defaultMailboxId = 7 }
         val dispatcher = StandardTestDispatcher(testScheduler)
         val repository = DefaultMailRepository(store, transport, AppDispatchers(dispatcher, dispatcher))
 
@@ -191,7 +191,7 @@ class MailRepositoryTest {
             }
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val repository = DefaultMailRepository(MemoryMailCredentials("sk_live_example"), transport, AppDispatchers(dispatcher, dispatcher))
+        val repository = DefaultMailRepository(MemoryMailCredentials("sk_live_example").apply { defaultMailboxId = 7 }, transport, AppDispatchers(dispatcher, dispatcher))
         val arrivals = mutableListOf<MailArrival>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { repository.arrivals.collect { arrivals += it } }
         assertEquals(null, repository.checkForNewMessages())
@@ -231,13 +231,14 @@ class MailRepositoryTest {
         repository.setDefaultMailboxId(1, 9)
         gate.complete(Unit)
         assertEquals(null, pending.await())
-        assertEquals(mapOf(7L to 0L), store.notificationCursors)
+        assertEquals(mapOf<Long?, Long>(7L to 0L), store.notificationCursors)
         assertEquals(null, repository.inboxUpdates.value)
     }
 
     @Test
     fun `a new id already read on the website advances the cursor without a new mail alert`() = runTest {
         val store = MemoryMailCredentials("sk_live_example").apply {
+            defaultMailboxId = 7
             notificationCursors[7] = 0
         }
         val transport = MailTestTransport().apply {
@@ -301,7 +302,7 @@ class MailRepositoryTest {
             }
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val store = MemoryMailCredentials("sk_live_example")
+        val store = MemoryMailCredentials("sk_live_example").apply { defaultMailboxId = 7 }
         val repository = DefaultMailRepository(store, transport, AppDispatchers(dispatcher, dispatcher), clock = io.github.plaza.core.AppClock { now })
         repository.checkForNewMessages()
         now = 30_000
@@ -314,8 +315,8 @@ class MailRepositoryTest {
         assertEquals(MailError.NOT_FOUND, assertFailsWith<MailException> { repository.checkForNewMessages() }.error)
         repository.checkForNewMessages()
         assertEquals(3, catalogRequests)
-        assertEquals(9L, store.defaultMailboxId)
-        assertEquals(9L, repository.inboxUpdates.value!!.mailboxId)
+        assertEquals(null, store.defaultMailboxId)
+        assertEquals(null, repository.inboxUpdates.value!!.mailboxId)
     }
 
     @Test

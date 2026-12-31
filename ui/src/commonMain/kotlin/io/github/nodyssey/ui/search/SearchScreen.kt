@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Grid
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -41,7 +43,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
@@ -52,12 +53,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -71,6 +73,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -107,9 +110,9 @@ import io.github.nodyssey.ui.common.SortMenuItem
 import io.github.nodyssey.ui.common.TabPager
 import io.github.nodyssey.ui.common.describedAsLoading
 import io.github.nodyssey.ui.common.labelRes
+import io.github.nodyssey.ui.common.rememberPagingRefreshScrollToTop
 import io.github.nodyssey.ui.common.rememberTabPagerState
 import io.github.nodyssey.ui.common.searchOrigin
-import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.postlist.toSiteError
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.action_back
@@ -132,6 +135,7 @@ import io.github.nodyssey.ui.resources.search_history_empty
 import io.github.nodyssey.ui.resources.search_history_scope
 import io.github.nodyssey.ui.resources.search_in_board
 import io.github.nodyssey.ui.resources.search_load_more_failed
+import io.github.nodyssey.ui.resources.search_open_post_link
 import io.github.nodyssey.ui.resources.search_posts_tab
 import io.github.nodyssey.ui.resources.search_recent
 import io.github.nodyssey.ui.resources.search_recent_boards
@@ -139,6 +143,7 @@ import io.github.nodyssey.ui.resources.search_remove_recent
 import io.github.nodyssey.ui.resources.search_user_hint
 import io.github.nodyssey.ui.resources.search_user_history_scope
 import io.github.nodyssey.ui.resources.search_users_tab
+import io.github.plaza.designsys.component.AdaptivePullToRefreshBox
 import io.github.plaza.designsys.component.ChoiceSegments
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.LayerCard
@@ -147,17 +152,20 @@ import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
 import io.github.plaza.designsys.component.PillTabRow
 import io.github.plaza.designsys.component.PlazaChipDefaults
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.PrefetchAvatars
 import io.github.plaza.designsys.component.SectionLabel
 import io.github.plaza.designsys.component.TabLabel
 import io.github.plaza.designsys.component.UnderlineTabRow
+import io.github.plaza.designsys.component.rememberPlatformHaptics
+import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Spacing
-import io.github.plaza.designsys.theme.cardBorder
-import io.github.plaza.designsys.theme.cardShadow
+import io.github.plaza.designsys.theme.cardOutline
+import io.github.plaza.designsys.theme.controlShadow
 import io.github.plaza.designsys.theme.readableWidth
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -167,15 +175,20 @@ fun SearchRoute(
     viewModel: SearchViewModel,
     threadOrigin: String,
     onPostClick: (FeedPost) -> Unit,
+    onOpenPostLink: (NodeSeekSite.InternalRoute.Post) -> Unit,
     onUserClick: (Long) -> Unit,
     onBack: () -> Unit,
     onSignIn: () -> Unit,
+    onOpenBrowser: (String) -> Unit,
     onVerify: (String) -> Unit,
     modifier: Modifier = Modifier,
     onNavigationBarHiddenChanged: (Boolean) -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val postResults = viewModel.postResults.collectAsLazyPagingItems()
+    LaunchedEffect(state.postToOpen) {
+        if (state.postToOpen != null) viewModel.consumePostLink()?.let(onOpenPostLink)
+    }
     SearchScreen(
         state = state,
         postResults = postResults,
@@ -193,7 +206,7 @@ fun SearchRoute(
         onBack = onBack,
         onRetry = viewModel::retryUsers,
         onSignIn = onSignIn,
-        // The address comes off the failure now, not from a rebuilt search URL.
+        onOpenBrowser = onOpenBrowser,
         onVerify = onVerify,
         modifier = modifier,
         onNavigationBarHiddenChanged = onNavigationBarHiddenChanged,
@@ -228,6 +241,7 @@ fun SearchScreen(
     onUserClick: (Long) -> Unit,
     onRetry: () -> Unit,
     onSignIn: () -> Unit,
+    onOpenBrowser: (String) -> Unit,
     onVerify: (String) -> Unit,
     modifier: Modifier = Modifier,
     /**
@@ -249,6 +263,13 @@ fun SearchScreen(
 ) {
     var showOptionsSheet by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
+    val canOpenPostLink by remember(queryState) {
+        derivedStateOf { searchPostLink(queryState.text.toString()) != null }
+    }
+    val submitSearch: () -> Unit = {
+        focusManager.clearFocus()
+        onSearch()
+    }
 
     /*
      * The chrome above the results folds away as they scroll, which on a phone is the difference
@@ -310,14 +331,12 @@ fun SearchScreen(
                     queryState = queryState,
                     placeholder = searchPlaceholder(state),
                     onBack = onBack,
-                    // Arriving with nothing searched yet means arriving to type; arriving back on a
-                    // result list does not, and a keyboard over the results would only hide them.
-                    autoFocus = state.submittedQuery == null,
-                    onSearch = onSearch,
+                    autoFocus = state.submittedQuery == null && !canOpenPostLink,
+                    onSearch = submitSearch,
                     // The users tab has no scope to set — the site matches a name fragment and
                     // returns the lot — so there is nothing for the button to open there.
                     onOpenOptions =
-                    if (state.target == SearchTarget.POSTS) {
+                    if (state.target == SearchTarget.POSTS && !canOpenPostLink) {
                         {
                             focusManager.clearFocus()
                             showOptionsSheet = true
@@ -328,7 +347,11 @@ fun SearchScreen(
                     optionsActive = state.hasCustomOptions,
                 )
 
-                if (resultPager == null) {
+                if (canOpenPostLink) {
+                    TextButton(onClick = submitSearch, modifier = Modifier.align(Alignment.End).padding(end = Spacing.md)) {
+                        Text(stringResource(Res.string.search_open_post_link))
+                    }
+                } else if (resultPager == null) {
                     TargetSwitch(selected = state.target, onTargetChange = onTargetChange)
                 } else {
                     ResultTabs(state = state, currentPage = resultPager.currentPage, onTargetChange = onTargetChange)
@@ -384,6 +407,7 @@ fun SearchScreen(
                             postResults = postResults,
                             onRetry = onRetry,
                             onSignIn = onSignIn,
+                            onOpenBrowser = onOpenBrowser,
                             onVerify = onVerify,
                         )
                     }
@@ -440,7 +464,7 @@ private fun SearchInputRow(
     onBack: (() -> Unit)? = null,
 ) {
     val focusRequester = remember { FocusRequester() }
-    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val layers = LocalPlazaLayers.current
     val searchLabel = stringResource(Res.string.action_search)
 
@@ -454,7 +478,7 @@ private fun SearchInputRow(
     ) {
         if (onBack != null) {
             IconButton(onClick = onBack) {
-                Icon(
+                PlazaIcon(
                     Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = stringResource(Res.string.action_back),
                     modifier = Modifier.size(SearchIconSize),
@@ -464,18 +488,14 @@ private fun SearchInputRow(
         TextField(
             state = queryState,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            onKeyboardAction = {
-                onSearch()
-                // The results are what was asked for; the keyboard would cover four of them.
-                focusManager.clearFocus()
-            },
+            onKeyboardAction = { onSearch() },
             lineLimits = TextFieldLineLimits.SingleLine,
             modifier =
             Modifier
                 .weight(1f)
                 .height(SearchFieldHeight)
-                .cardShadow(SearchFieldShape, layers.shadows)
-                .cardBorder(layers, SearchFieldShape)
+                .controlShadow(SearchFieldShape, layers.shadows)
+                .cardOutline(layers, SearchFieldShape)
                 .focusRequester(focusRequester)
                 .semantics { contentDescription = searchLabel },
             textStyle = searchFieldTextStyle(),
@@ -494,8 +514,18 @@ private fun SearchInputRow(
             trailingIcon = {
                 Row(modifier = Modifier.padding(end = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
                     if (queryState.text.isNotEmpty()) {
-                        IconButton(onClick = { queryState.clearText() }, modifier = Modifier.size(SearchKeySize)) {
-                            Icon(
+                        IconButton(
+                            onClick = {
+                                queryState.clearText()
+                                try {
+                                    if (focusRequester.requestFocus()) keyboard?.show()
+                                } catch (_: IllegalStateException) {
+                                    // The field has detached.
+                                }
+                            },
+                            modifier = Modifier.size(SearchKeySize),
+                        ) {
+                            PlazaIcon(
                                 Icons.Default.Close,
                                 contentDescription = stringResource(Res.string.search_clear_query),
                                 modifier = Modifier.size(SearchIconSize - 2.dp),
@@ -509,7 +539,13 @@ private fun SearchInputRow(
     }
 
     LaunchedEffect(Unit) {
-        if (autoFocus) focusRequester.requestFocus()
+        if (autoFocus) {
+            try {
+                focusRequester.requestFocus()
+            } catch (_: IllegalStateException) {
+                // Field detached before first focus.
+            }
+        }
     }
 }
 
@@ -533,7 +569,7 @@ private fun OptionsButton(
                 if (active) Badge(containerColor = MaterialTheme.colorScheme.primary)
             },
         ) {
-            Icon(
+            PlazaIcon(
                 PlazaIcons.Tune,
                 contentDescription = stringResource(Res.string.search_advanced),
                 modifier = Modifier.size(SearchIconSize - 2.dp),
@@ -661,7 +697,7 @@ private fun ResultScopeRow(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
+                        PlazaIcon(
                             Icons.Default.Close,
                             contentDescription = stringResource(Res.string.search_clear_board, title),
                             modifier = Modifier.size(14.dp),
@@ -676,7 +712,7 @@ private fun ResultScopeRow(
                 selected = false,
                 onClick = onOpenOptions,
                 label = { Text(stringResource(Res.string.search_all_boards), style = scopeLabelStyle()) },
-                trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                trailingIcon = { PlazaIcon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 modifier = Modifier.height(ScopeChipHeight),
                 shape = MaterialTheme.shapes.small,
                 colors = PlazaChipDefaults.filterChipColors(),
@@ -691,7 +727,7 @@ private fun ResultScopeRow(
                     style = scopeLabelStyle(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Icon(
+                PlazaIcon(
                     Icons.Default.ArrowDropDown,
                     contentDescription = stringResource(Res.string.action_sort),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -727,6 +763,7 @@ private fun SearchResults(
     postResults: LazyPagingItems<FeedPost>?,
     onRetry: () -> Unit,
     onSignIn: () -> Unit,
+    onOpenBrowser: (String) -> Unit,
     onVerify: (String) -> Unit,
 ) {
     // NodeSeek searches only for a signed-in account, so there is nothing to ask for signed out:
@@ -744,14 +781,17 @@ private fun SearchResults(
             SearchLoadState.Loading,
             -> LoadingState()
 
-            is SearchLoadState.Error ->
+            is SearchLoadState.Error -> {
+                val searchUrl = NodeSeekSite.BASE_URL + NodeSeekSite.userSearchPath(state.submittedQuery.orEmpty())
                 SiteErrorState(
                     error = loadState.error,
                     onRetry = onRetry,
-                    onOpenBrowser = { onVerify(loadState.error.webViewUrl(NodeSeekSite.BASE_URL)) },
+                    onOpenBrowser = { onOpenBrowser(searchUrl) },
                     onSignIn = onSignIn,
                     onVerify = onVerify,
+                    readablePageUrl = searchUrl,
                 )
+            }
 
             SearchLoadState.Success -> {
                 if (state.userResults.isEmpty()) {
@@ -760,6 +800,7 @@ private fun SearchResults(
                     // One item holding the whole group: see [UserResultGroup] for why one card.
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
+                        flingBehavior = rememberReadingFlingBehavior(),
                         contentPadding = PaddingValues(horizontal = LayerPageGutter, vertical = Spacing.md),
                     ) {
                         item("users") {
@@ -780,32 +821,54 @@ private fun SearchResults(
     // out once the swipe settles. What the pager holds until then is an older answer or none.
     if (state.postResultsQuery != state.submittedQuery) return LoadingState()
     val posts = postResults ?: return LoadingState()
-    when (val refresh = posts.loadState.refresh) {
-        LoadState.Loading -> LoadingState()
+    // Keep listState and the refresh-to-top coordinator above the load-state branch so a pull-to-
+    // refresh transitioning through `LoadState.Loading` never disposes either one, while still
+    // using `rememberLazyListState()` so leaving for a thread and returning restores reading position.
+    val listState =
+        key(state.submittedQuery, state.selectedBoard, state.sort.name) {
+            rememberLazyListState()
+        }
+    val refreshPosts =
+        rememberPagingRefreshScrollToTop(
+            posts = posts,
+            listState = listState,
+            itemKey = { it.summary.postId },
+        )
+    val refresh = posts.loadState.refresh
+    when {
+        refresh is LoadState.Loading && posts.itemCount == 0 -> LoadingState()
 
-        is LoadState.Error ->
+        refresh is LoadState.Error -> {
+            val searchUrl =
+                NodeSeekSite.BASE_URL + NodeSeekSite.postSearchPath(
+                    query = state.submittedQuery.orEmpty(),
+                    categorySlug = state.selectedBoard,
+                    sort = state.sort,
+                )
             SiteErrorState(
                 error = refresh.error.toSiteError(),
                 onRetry = posts::retry,
-                onOpenBrowser = { onVerify(refresh.error.toSiteError().webViewUrl(NodeSeekSite.BASE_URL)) },
+                onOpenBrowser = { onOpenBrowser(searchUrl) },
                 onSignIn = onSignIn,
                 onVerify = onVerify,
+                readablePageUrl = searchUrl,
             )
-
-        is LoadState.NotLoading -> {
-            if (posts.itemCount == 0) {
-                Box(Modifier.fillMaxSize()) { NoSearchResultsState(onClearQuery = { queryState.clearText() }) }
-            } else {
-                PostResults(
-                    posts = posts,
-                    highlight = state.submittedQuery,
-                    onPostClick = onPostClick,
-                    threadOrigin = threadOrigin,
-                    // 设置 › 外观 › 搜索结果显示头像 decides both; off means the old slimmer card.
-                    avatarSize = state.searchAvatarSize.dp.takeIf { state.showSearchAvatar },
-                )
-            }
         }
+
+        refresh is LoadState.NotLoading && posts.itemCount == 0 ->
+            Box(Modifier.fillMaxSize()) { NoSearchResultsState(onClearQuery = { queryState.clearText() }) }
+
+        else ->
+            PostResults(
+                posts = posts,
+                listState = listState,
+                refreshPosts = refreshPosts,
+                highlight = state.submittedQuery,
+                onPostClick = onPostClick,
+                threadOrigin = threadOrigin,
+                // 设置 › 外观 › 搜索结果显示头像 decides both; off means the old slimmer card.
+                avatarSize = state.searchAvatarSize.dp.takeIf { state.showSearchAvatar },
+            )
     }
 }
 
@@ -813,12 +876,13 @@ private fun SearchResults(
 @Composable
 private fun PostResults(
     posts: LazyPagingItems<FeedPost>,
+    listState: LazyListState,
+    refreshPosts: () -> Unit,
     highlight: String?,
     onPostClick: (FeedPost) -> Unit,
     threadOrigin: String,
     avatarSize: Dp?,
 ) {
-    val listState = rememberLazyListState()
     if (avatarSize != null) {
         // The same warm-up the feed does: one page hands over fifty addresses, not fifty pictures.
         PrefetchAvatars(
@@ -828,14 +892,20 @@ private fun PostResults(
             urlAt = { index -> posts.peek(index)?.summary?.avatarUrl },
         )
     }
-    PullToRefreshBox(
+    val pressHaptics = rememberPlatformHaptics()
+    AdaptivePullToRefreshBox(
         isRefreshing = posts.loadState.refresh is LoadState.Loading,
-        onRefresh = posts::refresh,
+        onRefresh = {
+            pressHaptics.refreshTriggered()
+            refreshPosts()
+        },
     ) {
         LazyColumn(
+            modifier = Modifier.fillMaxSize(),
             state = listState,
             // No bounce under pull-to-refresh; see the feed's list in `PostListScreen`.
             overscrollEffect = null,
+            flingBehavior = rememberReadingFlingBehavior(),
             contentPadding = PaddingValues(start = LayerPageGutter, end = LayerPageGutter, bottom = Spacing.lg),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
@@ -918,8 +988,10 @@ private fun ColumnScope.SearchHistory(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onClearHistory) {
-                    Text(stringResource(Res.string.search_clear_all), fontWeight = FontWeight.SemiBold)
+                if (searches.isNotEmpty()) {
+                    TextButton(onClick = onClearHistory) {
+                        Text(stringResource(Res.string.search_clear_all), fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -962,7 +1034,7 @@ private fun HistoryRow(
         last = last,
         onClick = onClick,
         leadingContent = {
-            Icon(
+            PlazaIcon(
                 if (recent.target == SearchTarget.POSTS) PlazaIcons.History else PlazaIcons.PersonSearch,
                 contentDescription = null,
             )
@@ -971,7 +1043,7 @@ private fun HistoryRow(
         supportingContent = { HistoryScope(recent, boards) },
         trailingContent = {
             IconButton(onClick = onRemove) {
-                Icon(Icons.Default.Close, contentDescription = stringResource(Res.string.search_remove_recent, recent.query))
+                PlazaIcon(Icons.Default.Close, contentDescription = stringResource(Res.string.search_remove_recent, recent.query))
             }
         },
     )
@@ -1083,7 +1155,7 @@ private fun AdvancedSearchSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                             ) {
-                                Icon(
+                                PlazaIcon(
                                     PlazaIcons.Schedule,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1104,9 +1176,20 @@ private fun AdvancedSearchSheet(
                         }
                         if (remaining.isNotEmpty()) {
                             LayerDivider(startInset = 0.dp)
-                            BoardChipFlow {
+                            // Shared tracks keep short names and the incomplete last row aligned.
+                            Grid(
+                                config = {
+                                    repeat(4) { column(minmax(0.dp, 1.fr)) }
+                                    gap(Spacing.sm)
+                                },
+                                modifier = Modifier.fillMaxWidth().selectableGroup(),
+                            ) {
                                 remaining.forEach { board ->
-                                    BoardChip(board.title, selected = board.slug == pickedBoard) {
+                                    BoardChip(
+                                        board.title,
+                                        selected = board.slug == pickedBoard,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
                                         pickedBoard = board.slug
                                     }
                                 }
@@ -1162,6 +1245,7 @@ private fun BoardChipFlow(content: @Composable () -> Unit) {
 private fun BoardChip(
     title: String,
     selected: Boolean,
+    modifier: Modifier = Modifier,
     onSelect: () -> Unit,
 ) {
     FilterChip(
@@ -1169,7 +1253,8 @@ private fun BoardChip(
         onClick = onSelect,
         label = { Text(title, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium) },
         shape = PlazaChipDefaults.shape,
-        modifier = Modifier.height(PlazaChipDefaults.Height),
+        modifier = modifier.height(PlazaChipDefaults.Height),
+        horizontalArrangement = Arrangement.Center,
         // Inside the sheet's card, so the inset tone: the raised one is the card's own white.
         colors = PlazaChipDefaults.filterChipColors(inCard = true),
         border = PlazaChipDefaults.border(selected),
@@ -1224,6 +1309,7 @@ private fun SearchPreview() {
             onUserClick = {},
             onRetry = {},
             onSignIn = {},
+            onOpenBrowser = {},
             onVerify = {},
         )
     }

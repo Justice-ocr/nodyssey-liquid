@@ -13,10 +13,8 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,7 +53,10 @@ import io.github.nodyssey.ui.resources.sticker_mine_empty
 import io.github.nodyssey.ui.resources.sticker_name_label
 import io.github.nodyssey.ui.resources.sticker_rename_title
 import io.github.nodyssey.ui.resources.sticker_undo
+import io.github.plaza.designsys.component.PlazaFieldDefaults
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
+import io.github.plaza.designsys.component.PlazaSnackbar
 import io.github.plaza.designsys.editor.EmojiEntry
 import io.github.plaza.designsys.editor.EmojiGroup
 import io.github.plaza.designsys.theme.Spacing
@@ -151,7 +152,7 @@ internal fun StickerPanelHost(
         if (sticker != null) {
             DropdownMenuItem(
                 text = { Text(stringResource(Res.string.sticker_menu_save_to_mine)) },
-                leadingIcon = { Icon(Icons.Default.FavoriteBorder, contentDescription = null) },
+                leadingIcon = { PlazaIcon(Icons.Default.FavoriteBorder, contentDescription = null) },
                 onClick = {
                     dismiss()
                     scope.launch {
@@ -178,19 +179,15 @@ internal fun StickerPanelHost(
     Box {
         content(groups)
         notice?.let { current ->
-            Snackbar(
+            PlazaSnackbar(
+                message = current.text,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(Spacing.md),
-                action = if (current.undoUrls.isEmpty()) {
-                    null
-                } else {
-                    {
-                        TextButton(onClick = {
-                            scope.launch { library.remove(current.undoUrls) }
-                            notice = null
-                        }) { Text(stringResource(Res.string.sticker_undo)) }
-                    }
+                actionLabel = stringResource(Res.string.sticker_undo).takeIf { current.undoUrls.isNotEmpty() },
+                onAction = {
+                    scope.launch { library.remove(current.undoUrls) }
+                    notice = null
                 },
-            ) { Text(current.text) }
+            )
         }
     }
 
@@ -244,17 +241,17 @@ private fun MineStickerMenu(
 ) {
     DropdownMenuItem(
         text = { Text(stringResource(Res.string.sticker_menu_move_top)) },
-        leadingIcon = { Icon(PlazaIcons.VerticalAlignTop, contentDescription = null) },
+        leadingIcon = { PlazaIcon(PlazaIcons.VerticalAlignTop, contentDescription = null) },
         onClick = onMoveToTop,
     )
     DropdownMenuItem(
         text = { Text(stringResource(Res.string.action_rename)) },
-        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+        leadingIcon = { PlazaIcon(Icons.Default.Edit, contentDescription = null) },
         onClick = onRename,
     )
     DropdownMenuItem(
         text = { Text(stringResource(Res.string.action_delete)) },
-        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+        leadingIcon = { PlazaIcon(Icons.Default.Delete, contentDescription = null) },
         onClick = onDelete,
     )
 }
@@ -274,7 +271,7 @@ private fun AddStickerCell(
         modifier = modifier,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.Add, contentDescription = stringResource(Res.string.sticker_add), modifier = Modifier.size(22.dp))
+            PlazaIcon(Icons.Default.Add, contentDescription = stringResource(Res.string.sticker_add), modifier = Modifier.size(22.dp))
         }
     }
 }
@@ -295,6 +292,8 @@ internal fun RenameStickerDialog(
                 onValueChange = { name = it.take(MAX_NAME_LENGTH) },
                 singleLine = true,
                 label = { Text(stringResource(Res.string.sticker_name_label)) },
+                shape = PlazaFieldDefaults.shape,
+                colors = PlazaFieldDefaults.colors(),
             )
         },
         confirmButton = {

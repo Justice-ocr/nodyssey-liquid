@@ -9,6 +9,7 @@ import io.github.nodyssey.data.NoReadingPositions
 import io.github.nodyssey.data.OfflineFirstPostRepository
 import io.github.nodyssey.data.PostRepository
 import io.github.nodyssey.data.ProfileRepository
+import io.github.nodyssey.data.ReactionOutcome
 import io.github.nodyssey.data.ReadingPosition
 import io.github.nodyssey.data.ReadingPositionStore
 import io.github.nodyssey.data.TrackedThreadStore
@@ -17,16 +18,24 @@ import io.github.nodyssey.data.inMemoryDatabase
 import io.github.nodyssey.data.local.NodeSeekDatabase
 import io.github.nodyssey.data.local.toEntity
 import io.github.nodyssey.data.session.SessionState
+import io.github.nodyssey.data.settings.NestedReplyMode
+import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.data.settings.UserSettings
+import io.github.nodyssey.model.PostReactions
 import io.github.nodyssey.model.ReactionAction
+import io.github.nodyssey.model.ThreadSnapshot
 import io.github.plaza.core.AppClock
+import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
+import io.github.plaza.core.richtext.InlineNode
+import io.github.plaza.core.richtext.RichNode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -51,6 +60,7 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class PostDetailViewModelTest {
     private val dispatcher = StandardTestDispatcher()
+    private val dispatchers = AppDispatchers(default = dispatcher)
     private val remote = FakePostRemoteDataSource()
     private val clock = MutableClock()
     private lateinit var database: NodeSeekDatabase
@@ -130,7 +140,7 @@ class PostDetailViewModelTest {
         val heldRepository = object : PostRepository by repository {
             override suspend fun threadReplyCount(postId: Long): Int? = count.await()
         }
-        val vm = PostDetailViewModel(42, heldRepository, session)
+        val vm = PostDetailViewModel(42, heldRepository, session, dispatchers = dispatchers)
         advanceUntilIdle()
         vm.loadReplyCount()
         runCurrent()
@@ -146,7 +156,7 @@ class PostDetailViewModelTest {
     }
 
     @Test
-    fun `cached HTML replies are read in numeric floor order without a refetch`() = runTest(dispatcher) {
+    fun `cached HTML keeps the featured floor before ordinary replies without fetching again`() = runTest(dispatcher) {
         val html = javaClass.classLoader!!.getResourceAsStream("fixtures/post-703863-1.html")!!.bufferedReader().use { it.readText() }
         val detail = PostDetailParser.parse(html, postId = 42, page = 1)
         assertEquals("#4", detail.comments.first().floor)
@@ -157,7 +167,8 @@ class PostDetailViewModelTest {
         val vm = viewModel()
         advanceUntilIdle()
 
-        assertEquals((1..10).map { "#$it" }, vm.uiState.value.comments.map { it.floor })
+        assertEquals(listOf(4, 1, 2, 3, 5, 6, 7, 8, 9, 10).map { "#$it" }, vm.uiState.value.comments.map { it.floor })
+        assertTrue(vm.uiState.value.comments.first().isHot)
         assertEquals(requests, remote.detailRequests.size)
         assertEquals(detail.comments.map { it.commentId }.toSet(), vm.uiState.value.comments.map { it.commentId }.toSet())
     }
@@ -194,6 +205,46 @@ class PostDetailViewModelTest {
         advanceUntilIdle()
         assertEquals((1..17).map { "#$it" }, vm.uiState.value.comments.map { it.floor })
         assertEquals(expectedPages, vm.uiState.value.commentPages)
+    }
+
+    @Test
+    fun `hot floors keep site order and later pages retain their original rows`() = runTest(dispatcher) {
+        val laterReply = FakePostRemoteDataSource.content("original reply").copy(commentId = 12, floor = "12")
+        val thirdReply = FakePostRemoteDataSource.content("third reply").copy(commentId = 3, floor = "#3", isHot = true)
+        val firstReply = FakePostRemoteDataSource.content("first reply").copy(commentId = 1, floor = "#1", isHot = true)
+        val regularReply = FakePostRemoteDataSource.content("ordinary reply").copy(commentId = 2, floor = "#2")
+        val featured = laterReply.copy(floor = "#12", isHot = true)
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
+                comments = if (page == 1) listOf(regularReply, featured, thirdReply, firstReply) else listOf(laterReply),
+            )
+        }
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        assertEquals(listOf(1), remote.detailRequests.map { it.second })
+        assertEquals(listOf(featured, thirdReply, firstReply, regularReply), vm.uiState.value.comments)
+        val firstIndex = requireNotNull(vm.uiState.value.readingIndex)
+        assertNull(firstIndex.floorPositions[12])
+        assertEquals(3, firstIndex.loadedFloor)
+        val firstRead = requireNotNull(database.readMarkDao().find(42))
+        assertEquals(3, firstRead.lastSeenCommentCount)
+        assertNull(firstRead.commentCount)
+
+        vm.loadNextPage()
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertEquals(listOf(1, 2), remote.detailRequests.map { it.second })
+        assertEquals(listOf(featured, thirdReply, firstReply, regularReply, laterReply), state.comments)
+        val originalPosition = requireNotNull(state.readingIndex).floorPositions.getValue(12)
+        assertEquals(laterReply, state.comments[originalPosition])
+        val lastRead = requireNotNull(database.readMarkDao().find(42))
+        assertEquals(12, lastRead.lastSeenCommentCount)
+        assertEquals(12, lastRead.commentCount)
+        assertEquals(listOf(laterReply), state.comments.filterIndexed { index, _ -> state.matchesFloor(index, 12) })
+        assertEquals(listOf(1, 1, 1, 1, 2), state.commentPages)
+        assertEquals(state.comments.size, state.comments.indices.map(state::commentKey).toSet().size)
     }
 
     /**
@@ -287,6 +338,46 @@ class PostDetailViewModelTest {
         assertEquals(2, state.totalPages)
         assertEquals(12, state.replyCount)
         assertEquals(30, state.readerLastFloor())
+        assertEquals(20, database.readMarkDao().find(42)?.lastSeenCommentCount)
+    }
+
+    @Test
+    fun `author scan stays in progress until the last replies reach the reader`() = runTest(dispatcher) {
+        givenAuthorReplies()
+        val publish = CompletableDeferred<Unit>()
+        val held = withScreenFilter { snapshot ->
+            if (snapshot?.lastLoadedPage == 3) publish.await()
+            true
+        }
+        val vm = PostDetailViewModel(42, held, session, dispatchers = dispatchers)
+        advanceUntilIdle()
+        vm.toggleOnlyAuthor()
+        advanceUntilIdle()
+
+        assertEquals(1..3, repository.cachedPages(42))
+        assertTrue(vm.uiState.value.isScanningAuthor)
+        publish.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("#30", vm.uiState.value.comments.last().floor)
+        assertFalse(vm.uiState.value.isScanningAuthor)
+    }
+
+    @Test
+    fun `refreshing the author filter discovers a new page beyond the cached window`() = runTest(dispatcher) {
+        remote.detailResult = { postId, page -> FakePostRemoteDataSource.detail(postId, page, totalPages = 1) }
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.toggleOnlyAuthor()
+        advanceUntilIdle()
+
+        givenAuthorReplies()
+        vm.refresh()
+        advanceUntilIdle()
+
+        assertEquals(listOf(1, 1, 2, 3), remote.detailRequests.map { it.second })
+        assertEquals(3, vm.uiState.value.authorScanChecked)
+        assertEquals("#30", vm.uiState.value.comments.last().floor)
+        assertEquals(3, vm.uiState.value.commentSourcePages.last())
     }
 
     @Test
@@ -396,6 +487,18 @@ class PostDetailViewModelTest {
         assertEquals(10, vm.uiState.value.comments.size)
     }
 
+    // Hold or coalesce emissions on the screen observer without delaying independent Room reads.
+    private fun withScreenFilter(publish: suspend (ThreadSnapshot?) -> Boolean) = object : PostRepository by repository {
+        private var observing = false
+
+        override fun thread(postId: Long): Flow<ThreadSnapshot?> {
+            val snapshots = repository.thread(postId)
+            if (observing) return snapshots
+            observing = true
+            return snapshots.filter(publish)
+        }
+    }
+
     private fun viewModel(
         postId: Long = 42,
         initialFloor: String? = null,
@@ -418,6 +521,7 @@ class PostDetailViewModelTest {
         profiles = profiles,
         clock = clock,
         settings = settings,
+        dispatchers = dispatchers,
     )
 
     /**
@@ -718,6 +822,95 @@ class PostDetailViewModelTest {
         }
 
     @Test
+    fun `repeated pulls refresh only the pages feeding nested replies on page one`() = runTest(dispatcher) {
+        val root = FakePostRemoteDataSource.content("root").copy(floor = "#1")
+        fun reply(text: String) = FakePostRemoteDataSource.content("reply").copy(
+            floor = "#15",
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("op", "#1", "/post-42-1#1"), InlineNode.Text(text)))),
+        )
+        val pages = mutableListOf(
+            listOf(root),
+            listOf(reply("original")),
+            listOf(FakePostRemoteDataSource.content("unrelated").copy(floor = "#21")),
+        )
+        var nextPageGate: CompletableDeferred<Unit>? = null
+        remote.detailResult = { postId, page ->
+            if (page == 1) remote.gate = nextPageGate
+            FakePostRemoteDataSource.detail(postId, page, totalPages = pages.size).copy(comments = pages[page - 1])
+        }
+        val vm = viewModel()
+        advanceUntilIdle()
+        repeat(2) {
+            vm.loadNextPage()
+            advanceUntilIdle()
+        }
+        fun nested() = requireNotNull(vm.uiState.value.readingIndex).nestedGraph.inlinePodChildren(1).map { it.comment }
+        assertEquals(pages[1], nested())
+
+        vm.refreshPage(1)
+        advanceUntilIdle()
+        assertEquals(pages[1], nested())
+
+        for (current in listOf(pages[1], listOf(reply("edited")), emptyList())) {
+            val previous = nested()
+            val gate = CompletableDeferred<Unit>()
+            nextPageGate = gate
+            pages[1] = current + FakePostRemoteDataSource.content("other").copy(floor = "#11")
+            remote.detailRequests.clear()
+            vm.pullRefresh()
+            advanceUntilIdle()
+
+            assertEquals(1, vm.uiState.value.lastLoadedPage)
+            assertEquals(previous, nested())
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(current, nested())
+            assertEquals(listOf(1, 2), remote.detailRequests.map { it.second })
+            assertEquals(1..1, repository.cachedPages(42))
+        }
+    }
+
+    @Test
+    fun `menu refresh targets the visible page and a failed nested refresh does not block paging back`() = runTest(dispatcher) {
+        val root = FakePostRemoteDataSource.content("root").copy(floor = "#11")
+        val reply = FakePostRemoteDataSource.content("reply").copy(
+            floor = "#21",
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("op", "#11", "/post-42-2#11"), InlineNode.Text(" reply")))),
+        )
+        val pages = listOf(FakePostRemoteDataSource.content("first").copy(floor = "#1"), root, reply)
+        var failure: SiteError? = null
+        remote.detailResult = { postId, page ->
+            if (page == 3) failure?.let { throw SiteException(it) }
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 3).copy(comments = listOf(pages[page - 1]))
+        }
+        val vm = viewModel()
+        advanceUntilIdle()
+        repeat(2) {
+            vm.loadNextPage()
+            advanceUntilIdle()
+        }
+
+        val check = SiteError.SecurityCheck(NodeSeekSite.BASE_URL + "/post-42-3")
+        for (error in listOf(SiteError.Network, check)) {
+            failure = error
+            remote.detailRequests.clear()
+            vm.refreshPage(2)
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            assertEquals(listOf(2, 3), remote.detailRequests.map { it.second })
+            assertEquals(2, state.firstLoadedPage)
+            assertEquals(reply, requireNotNull(state.readingIndex).nestedGraph.inlinePodChildren(11).single().comment)
+            assertNull(state.error)
+            assertEquals(error as? SiteError.SecurityCheck, state.nestedSecurityCheck)
+        }
+        vm.loadPreviousPage()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.nestedSecurityCheck)
+        assertEquals(1..2, repository.cachedPages(42))
+    }
+
+    @Test
     fun `a failed pull refresh lowers the indicator and reports the error`() =
         runTest(dispatcher) {
             val vm = viewModel()
@@ -759,6 +952,26 @@ class PostDetailViewModelTest {
                 comments = detail.comments.mapIndexed { index, comment -> comment.copy(floor = "#${index + 1}") },
             )
         }
+
+    @Test
+    fun `a jump still lands when Room coalesces the refreshed reply with a reaction`() = runTest(dispatcher) {
+        remote.detailResult = { _, _ -> detailWithFloors(1) }
+        val refreshed = detailWithFloors(2)
+        val coalesced = withScreenFilter { it?.comments != refreshed.comments }
+        val vm = PostDetailViewModel(42, coalesced, session, dispatchers = dispatchers)
+        advanceUntilIdle()
+
+        remote.detailResult = { _, _ -> refreshed }
+        vm.showPublishedReply(2)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.pendingScroll)
+        assertEquals("#1", vm.uiState.value.comments.last().floor)
+
+        database.postDetailDao().updateReactions(42, refreshed.comments.last().commentId!!) { PostReactions(likeCount = 1) }
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.comments.last().reactions?.likeCount)
+        assertEquals(PendingScroll(1, "#2"), vm.uiState.value.pendingScroll)
+    }
 
     @Test
     fun `a notification refetches a fresh cached page when its new reply is missing`() = runTest(dispatcher) {
@@ -829,6 +1042,24 @@ class PostDetailViewModelTest {
         assertEquals(listOf("#1"), vm.uiState.value.comments.map { it.floor })
         assertEquals(SiteError.Network, vm.uiState.value.error)
         assertFalse(vm.uiState.value.isLoading)
+    }
+
+    @Test
+    fun `replies seen on a thread refresh are not new when the feed catches up`() = runTest(dispatcher) {
+        givenListedPost(postId = 42, commentCount = 5)
+        remote.detailResult = { _, _ -> detailWithFloors(5) }
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        remote.detailResult = { _, _ -> detailWithFloors(8) }
+        vm.refresh()
+        advanceUntilIdle()
+
+        givenListedPost(postId = 42, commentCount = 8)
+        assertNull(repository.seenRepliesIfUnread(42))
+        assertEquals(8, database.readMarkDao().find(42)?.commentCount)
+        givenListedPost(postId = 42, commentCount = 9)
+        assertEquals(8, repository.seenRepliesIfUnread(42))
     }
 
     /**
@@ -979,14 +1210,20 @@ class PostDetailViewModelTest {
     @Test
     fun `removing session data clears a still alive detail entry`() =
         runTest(dispatcher) {
+            val source = javaClass.classLoader!!.getResourceAsStream("fixtures/reports/ip-quality.txt")!!.bufferedReader().use { it.readText() }
+            val block = RichNode.CodeBlock(source, "ansi")
+            val body = FakePostRemoteDataSource.content("report").copy(nodes = listOf(RichNode.Fold("IP", listOf(block))))
+            remote.detailResult = { postId, page -> FakePostRemoteDataSource.detail(postId, page, body) }
             repository.refreshThread(postId = 42, page = 1)
             val vm = viewModel()
             advanceUntilIdle()
             assertNotNull(vm.uiState.value.body)
+            assertEquals("86.53.*.*", vm.uiState.value.reports.getValue(block).single().report.target)
 
             repository.clearSessionData()
             advanceUntilIdle()
 
+            assertTrue(vm.uiState.value.reports.isEmpty())
             assertNull(vm.uiState.value.body)
             assertTrue(vm.uiState.value.comments.isEmpty())
             assertEquals(1, vm.uiState.value.lastLoadedPage)
@@ -1173,6 +1410,60 @@ class PostDetailViewModelTest {
             assertEquals(5, state.lastLoadedPage)
         }
 
+    @Test
+    fun `publishing on a scanned page refreshes that conversation without moving the thread`() = runTest(dispatcher) {
+        val root = FakePostRemoteDataSource.content("root").copy(commentId = 1, floor = "#1", authorName = "op")
+        fun reply(floor: Int) = FakePostRemoteDataSource.content("reply").copy(
+            commentId = floor.toLong(),
+            floor = "#$floor",
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("op", "#1", "/post-42-1#1"), InlineNode.Text(" reply")))),
+        )
+        var replies = listOf(reply(21))
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 3).copy(
+                comments = when (page) {
+                    1 -> listOf(root)
+                    3 -> replies
+                    else -> emptyList()
+                },
+            )
+        }
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.openConversation(1)
+        vm.scanConversationPages()
+        advanceUntilIdle()
+        val requestsBefore = remote.detailRequests.size
+
+        replies = replies + reply(22)
+        vm.showPublishedReply(22)
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertEquals(listOf(42L to 3), remote.detailRequests.drop(requestsBefore))
+        assertEquals(listOf(21, 22), requireNotNull(state.readingIndex).nestedGraph.conversationChildren(1).map { it.floorNumber })
+        assertEquals(22, state.conversationSheet?.publishedFloor)
+        assertEquals(1, state.firstLoadedPage)
+        assertEquals(1, state.lastLoadedPage)
+        assertNull(state.pendingScroll)
+    }
+
+    @Test
+    fun `publishing in a loaded conversation refreshes the tail without scrolling the parent`() = runTest(dispatcher) {
+        remote.detailResult = { postId, page -> FakePostRemoteDataSource.detail(postId, page, commentCount = 2, totalPages = 1) }
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.openConversation(1)
+        remote.detailResult = { postId, page -> FakePostRemoteDataSource.detail(postId, page, commentCount = 3, totalPages = 1) }
+        vm.showPublishedReply(3)
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertEquals(3, state.comments.size)
+        assertEquals(3, state.conversationSheet?.publishedFloor)
+        assertNull(state.pendingScroll)
+    }
+
     /** No floor in the site's answer means nothing to land on; the old whole-window refresh stands. */
     @Test
     fun `a published reply without a floor number falls back to refreshing the window`() =
@@ -1253,6 +1544,52 @@ class PostDetailViewModelTest {
             assertEquals(30, vm.uiState.value.firstLoadedPage)
             assertEquals(PendingScroll(page = 30), vm.uiState.value.pendingScroll)
         }
+
+    @Test
+    fun `a same-thread comment link scrolls to its floor even when the page is already loaded`() = runTest(dispatcher) {
+        val reply = FakePostRemoteDataSource.content("target reply").copy(floor = "#24")
+        remote.detailResult = { postId, page ->
+            val detail = FakePostRemoteDataSource.detail(postId, page, totalPages = 3)
+            if (page == 3) detail.copy(comments = listOf(reply)) else detail
+        }
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        repeat(2) {
+            assertTrue(vm.openLinkInPlace(NodeSeekSite.BASE_URL + "/post-42-3#24"))
+            advanceUntilIdle()
+            assertEquals(PendingScroll(page = 3, floor = "#24"), vm.uiState.value.pendingScroll)
+            assertEquals(listOf(reply), vm.uiState.value.comments)
+            vm.onScrollHandled()
+        }
+        assertEquals(listOf(1, 3), remote.detailRequests.map { it.second })
+    }
+
+    @Test
+    fun `a same-thread link to a new reply refreshes only its loaded page before scrolling`() = runTest(dispatcher) {
+        val earlierReply = FakePostRemoteDataSource.content("earlier reply").copy(floor = "#12")
+        val cachedReply = FakePostRemoteDataSource.content("cached reply").copy(floor = "#23")
+        val linkedReply = FakePostRemoteDataSource.content("new reply").copy(floor = "#24")
+        var lastPageReplies = listOf(cachedReply)
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 3).copy(
+                comments = if (page == 3) lastPageReplies else listOf(earlierReply),
+            )
+        }
+        val vm = viewModel(initialPage = 2)
+        advanceUntilIdle()
+        vm.loadNextPage()
+        advanceUntilIdle()
+        assertEquals(listOf(earlierReply, cachedReply), vm.uiState.value.comments)
+        lastPageReplies = listOf(cachedReply, linkedReply)
+
+        assertTrue(vm.openLinkInPlace(NodeSeekSite.BASE_URL + "/post-42-3#24"))
+        advanceUntilIdle()
+
+        assertEquals(listOf(2, 3, 3), remote.detailRequests.map { it.second })
+        assertEquals(listOf(earlierReply, cachedReply, linkedReply), vm.uiState.value.comments)
+        assertEquals(PendingScroll(page = 3, floor = "#24"), vm.uiState.value.pendingScroll)
+    }
 
     /**
      * Regression: the page control sits in the bar at the foot of the list, which is exactly where
@@ -1457,7 +1794,7 @@ class PostDetailViewModelTest {
         runTest(dispatcher) {
             val gate = CompletableDeferred<Unit>()
             val reactions = GatedReactionRepository(repository, gate)
-            val vm = PostDetailViewModel(42, reactions, session)
+            val vm = PostDetailViewModel(42, reactions, session, dispatchers = dispatchers)
             advanceUntilIdle()
 
             vm.react(commentId = 7L, action = ReactionAction.ChickenLeg)
@@ -1482,7 +1819,7 @@ class PostDetailViewModelTest {
                     repository,
                     failure = SiteException(SiteError.Unknown, detail = "鸡腿不足"),
                 )
-            val vm = PostDetailViewModel(42, reactions, session)
+            val vm = PostDetailViewModel(42, reactions, session, dispatchers = dispatchers)
             advanceUntilIdle()
 
             vm.react(commentId = 7L, action = ReactionAction.ChickenLeg)
@@ -1503,7 +1840,7 @@ class PostDetailViewModelTest {
     fun `toggling does nothing while the collection state is unknown`() =
         runTest(dispatcher) {
             val collecting = CollectingRepository(repository)
-            val vm = PostDetailViewModel(42, collecting, session)
+            val vm = PostDetailViewModel(42, collecting, session, dispatchers = dispatchers)
             advanceUntilIdle()
             assertNull(vm.uiState.value.collected)
 
@@ -1520,7 +1857,7 @@ class PostDetailViewModelTest {
                 FakePostRemoteDataSource.detail(postId, page, collected = true, collectionCount = 7)
             }
             val collecting = CollectingRepository(repository)
-            val vm = PostDetailViewModel(42, collecting, session)
+            val vm = PostDetailViewModel(42, collecting, session, dispatchers = dispatchers)
             advanceUntilIdle()
 
             vm.toggleCollect()
@@ -1538,7 +1875,7 @@ class PostDetailViewModelTest {
             }
             val gate = CompletableDeferred<Unit>()
             val collecting = CollectingRepository(repository, gate = gate)
-            val vm = PostDetailViewModel(42, collecting, session)
+            val vm = PostDetailViewModel(42, collecting, session, dispatchers = dispatchers)
             advanceUntilIdle()
 
             vm.toggleCollect()
@@ -1565,7 +1902,7 @@ class PostDetailViewModelTest {
                     repository,
                     failure = SiteException(SiteError.Unknown, detail = "收藏夹已满"),
                 )
-            val vm = PostDetailViewModel(42, collecting, session)
+            val vm = PostDetailViewModel(42, collecting, session, dispatchers = dispatchers)
             advanceUntilIdle()
 
             vm.toggleCollect()
@@ -1826,6 +2163,451 @@ class PostDetailViewModelTest {
         assertEquals(4, vm.uiState.value.replyAuthors[5]?.level)
     }
 
+    @Test
+    fun `changing reply layout settings updates state without re-triggering author profile lookups`() = runTest(dispatcher) {
+        givenReplyAuthors()
+        val settings = MutableStateFlow(UserSettings(showAuthorAccountInfo = true))
+        val calls = mutableListOf<Long>()
+        val vm = viewModel(
+            settings = settings,
+            profiles = accountProfiles { uid ->
+                calls += uid
+                throw SiteException(SiteError.Http(429))
+            },
+        )
+        advanceUntilIdle()
+        vm.loadVisibleAuthors(setOf(5))
+        advanceUntilIdle()
+        assertEquals(listOf(7L, 5L), calls)
+        assertFalse(vm.uiState.value.replyActionsSpread)
+
+        // Advance past the failed reply cooldown so a spurious lookup would actually fire.
+        clock.advanceBy(60_000)
+        settings.value = settings.value.copy(replyActionsSpread = true, postReplyStyle = PostReplyStyle.ORIGINAL)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.replyActionsSpread)
+        assertEquals(PostReplyStyle.ORIGINAL, vm.uiState.value.postReplyStyle)
+        assertEquals(listOf(7L, 5L), calls)
+
+        settings.value = settings.value.copy(replyActionsSpread = false)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.replyActionsSpread)
+        assertEquals(listOf(7L, 5L), calls)
+    }
+
+    @Test
+    fun `peeking an unloaded quoted floor leaves the Room window intact and parks a return anchor on jump`() = runTest(dispatcher) {
+        val floor1 = FakePostRemoteDataSource.content("一楼原文").copy(commentId = 1, floor = "#1", authorName = "轻舟")
+        val floor122 = FakePostRemoteDataSource.content("跨页回复").copy(
+            commentId = 122,
+            floor = "#122",
+            authorName = "homelab_er",
+            nodes = listOf(
+                RichNode.Paragraph(
+                    listOf(
+                        InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"),
+                        InlineNode.Text(" 收到"),
+                    ),
+                ),
+            ),
+        )
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 15).copy(
+                comments = if (page == 1) listOf(floor1) else listOf(floor122),
+            )
+        }
+        val vm = PostDetailViewModel(42, repository, session, initialPage = 13, dispatchers = dispatchers)
+        advanceUntilIdle()
+        assertEquals(13..13, repository.cachedPages(42))
+
+        vm.peekQuoteRef(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), originPage = 13, originFloor = "#122")
+        advanceUntilIdle()
+
+        val peek = requireNotNull(vm.uiState.value.quotePeek)
+        assertFalse(peek.isLoading)
+        assertNull(peek.error)
+        assertEquals(floor1, peek.content)
+        // Out-of-band peek must not disturb the reader's Room window on page 13.
+        assertEquals(13..13, repository.cachedPages(42))
+        assertEquals(13, vm.uiState.value.firstLoadedPage)
+        assertEquals(listOf(122), vm.uiState.value.readingIndex?.nestedGraph?.conversationChildren(1)?.map { it.floorNumber })
+
+        vm.jumpFromQuotePeek()
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.quotePeek)
+        assertEquals(ReturnOrigin(13, "#122"), vm.uiState.value.returnOrigin)
+        assertEquals(1, vm.uiState.value.firstLoadedPage)
+        assertEquals("#1", vm.uiState.value.pendingScroll?.floor)
+
+        vm.returnToOrigin()
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.returnOrigin)
+        assertEquals(13, vm.uiState.value.firstLoadedPage)
+        assertEquals("#122", vm.uiState.value.pendingScroll?.floor)
+    }
+
+    @Test
+    fun `grouped nested replies map folded floors onto their root slot and unfold when toggled off`() = runTest(dispatcher) {
+        val floor1 = FakePostRemoteDataSource.content("主回复").copy(commentId = 1, floor = "#1", authorName = "轻舟")
+        val floor2 = FakePostRemoteDataSource.content("子回复").copy(
+            commentId = 2,
+            floor = "#2",
+            authorName = "homelab_er",
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), InlineNode.Text(" 同意")))),
+        )
+        val floor3 = FakePostRemoteDataSource.content("独立楼").copy(commentId = 3, floor = "#3", authorName = "momo")
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(comments = listOf(floor1, floor2, floor3))
+        }
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        val grouped = requireNotNull(vm.uiState.value.readingIndex)
+        assertEquals(listOf(0, 2), grouped.visibleIndices)
+        assertEquals(0, grouped.floorPositions[1])
+        assertEquals(0, grouped.floorPositions[2])
+        assertEquals(1, grouped.floorPositions[3])
+        assertEquals(3, grouped.loadedFloor)
+
+        vm.toggleNestedReplies()
+        advanceUntilIdle()
+
+        assertEquals(NestedReplyMode.OFF, vm.uiState.value.nestedReplyMode)
+        val flat = requireNotNull(vm.uiState.value.readingIndex)
+        assertEquals(listOf(0, 1, 2), flat.visibleIndices)
+        assertEquals(1, flat.floorPositions[2])
+
+        vm.toggleNestedReplies()
+        advanceUntilIdle()
+        assertEquals(NestedReplyMode.GROUPED, vm.uiState.value.nestedReplyMode)
+        assertEquals(listOf(0, 2), requireNotNull(vm.uiState.value.readingIndex).visibleIndices)
+    }
+
+    @Test
+    fun `conversation scan extends remaining pages so cross-page replies join the open sheet`() = runTest(dispatcher) {
+        val floor1 = FakePostRemoteDataSource.content("一楼").copy(commentId = 1, floor = "#1", authorName = "轻舟")
+        val floor12 = FakePostRemoteDataSource.content("跨页二楼").copy(
+            commentId = 12,
+            floor = "#12",
+            authorName = "homelab_er",
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), InlineNode.Text(" 补全")))),
+        )
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
+                comments = if (page == 1) listOf(floor1) else listOf(floor12),
+            )
+        }
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        vm.openConversation(1)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.readingIndex?.nestedGraph?.conversationChildren(1).orEmpty().isEmpty())
+
+        vm.scanConversationPages()
+        advanceUntilIdle()
+
+        val children = vm.uiState.value.readingIndex?.nestedGraph?.conversationChildren(1).orEmpty()
+        assertEquals(listOf(12), children.map { it.floorNumber })
+        assertTrue(children.single().isCrossPage)
+        assertFalse(requireNotNull(vm.uiState.value.conversationSheet).isScanningAllPages)
+    }
+
+    @Test
+    fun `clearing cached thread on logout discards peeked floors, quote peek, sheet and return anchor`() = runTest(dispatcher) {
+        val floor1 = FakePostRemoteDataSource.content("一楼").copy(commentId = 1, floor = "#1", authorName = "轻舟")
+        val floor12 = FakePostRemoteDataSource.content("二页").copy(commentId = 12, floor = "#12", authorName = "homelab_er")
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
+                comments = if (page == 1) listOf(floor1) else listOf(floor12),
+            )
+        }
+        val vm = PostDetailViewModel(42, repository, session, initialPage = 2, dispatchers = dispatchers)
+        advanceUntilIdle()
+
+        vm.peekQuoteRef(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), originPage = 2, originFloor = "#12")
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.quotePeek)
+
+        repository.clearSessionData()
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.quotePeek)
+        assertNull(vm.uiState.value.conversationSheet)
+        assertNull(vm.uiState.value.returnOrigin)
+        assertTrue(vm.uiState.value.peekedFloors.isEmpty())
+    }
+
+    @Test
+    fun `scanning earlier page re-roots an open conversation sheet under the newly loaded ancestor`() = runTest(dispatcher) {
+        val floor1 = FakePostRemoteDataSource.content("一楼根源").copy(commentId = 1, floor = "#1", authorName = "轻舟")
+        val floor11 = FakePostRemoteDataSource.content("十一楼").copy(
+            commentId = 11,
+            floor = "#11",
+            authorName = "homelab_er",
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), InlineNode.Text(" 跟进")))),
+        )
+        val floor12 = FakePostRemoteDataSource.content("十二楼").copy(
+            commentId = 12,
+            floor = "#12",
+            authorName = "过路人",
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("homelab_er", "#11", "/post-42-2#11"), InlineNode.Text(" 再跟进")))),
+        )
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
+                comments = if (page == 1) listOf(floor1) else listOf(floor11, floor12),
+            )
+        }
+        val vm = PostDetailViewModel(42, repository, session, initialPage = 2, dispatchers = dispatchers)
+        advanceUntilIdle()
+
+        vm.openConversation(11)
+        advanceUntilIdle()
+        assertEquals(11, requireNotNull(vm.uiState.value.conversationSheet).rootFloor)
+        assertEquals(listOf(12), vm.uiState.value.readingIndex?.nestedGraph?.conversationChildren(11)?.map { it.floorNumber })
+
+        vm.scanConversationPages()
+        advanceUntilIdle()
+
+        val sheet = requireNotNull(vm.uiState.value.conversationSheet)
+        assertEquals(1, sheet.rootFloor)
+        assertEquals(11, sheet.highlightFloor)
+        assertEquals(listOf(11, 12), vm.uiState.value.readingIndex?.nestedGraph?.conversationChildren(1)?.map { it.floorNumber })
+    }
+
+    @Test
+    fun `only-author mode keeps non-OP root content and conversation available from quote peek`() = runTest(dispatcher) {
+        val floor1 = FakePostRemoteDataSource.content("普通用户一楼").copy(commentId = 1, floor = "#1", authorName = "轻舟", authorUid = 9)
+        val floor5 = FakePostRemoteDataSource.content("楼主五楼").copy(
+            commentId = 5,
+            floor = "#5",
+            authorName = "op",
+            authorUid = 7,
+            isOriginalPoster = true,
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), InlineNode.Text(" 楼主回复")))),
+        )
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(
+                body = FakePostRemoteDataSource.content("正文").copy(authorUid = 7, authorName = "op"),
+                comments = listOf(floor1, floor5),
+            )
+        }
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        vm.toggleOnlyAuthor()
+        advanceUntilIdle()
+        assertEquals(listOf("#5"), vm.uiState.value.comments.map { it.floor })
+
+        vm.peekQuoteRef(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), originPage = 1, originFloor = "#5")
+        advanceUntilIdle()
+        assertEquals("#1", vm.uiState.value.quotePeek?.content?.floor)
+
+        vm.openConversation(1)
+        advanceUntilIdle()
+        val graph = requireNotNull(vm.uiState.value.readingIndex).nestedGraph
+        assertEquals(1L, graph.floorContentByNumber[1]?.content?.commentId)
+        assertEquals("轻舟", graph.floorContentByNumber[1]?.content?.authorName)
+        assertEquals(listOf(5), graph.conversationChildren(1).map { it.floorNumber })
+    }
+
+    @Test
+    fun `peekQuoteRef ignores references belonging to another post`() = runTest(dispatcher) {
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(
+                comments = listOf(FakePostRemoteDataSource.content("本帖一楼").copy(commentId = 1, floor = "#1")),
+            )
+        }
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        vm.peekQuoteRef(InlineNode.QuoteRef("他帖作者", "#1", "/post-999-1#1"), originPage = 1, originFloor = "#2")
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.quotePeek)
+    }
+
+    @Test
+    fun `reacting to a peeked cross-page floor updates the peek cache reactions immediately`() = runTest(dispatcher) {
+        val floor1 = FakePostRemoteDataSource.content("一楼").copy(
+            commentId = 101,
+            floor = "#1",
+            authorName = "轻舟",
+            reactions = PostReactions(upvoteCount = 40, upvoted = false),
+        )
+        val floor12 = FakePostRemoteDataSource.content("十二楼").copy(commentId = 112, floor = "#12", authorName = "homelab_er")
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
+                comments = if (page == 1) listOf(floor1) else listOf(floor12),
+            )
+        }
+        val reactionRepo = GatedReactionRepository(
+            delegate = repository,
+            outcome = ReactionOutcome(current = 41, coin = null),
+        )
+        val vm = PostDetailViewModel(42, reactionRepo, session, initialPage = 2, dispatchers = dispatchers)
+        advanceUntilIdle()
+
+        vm.peekQuoteRef(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), originPage = 2, originFloor = "#12")
+        advanceUntilIdle()
+        assertEquals(40, vm.uiState.value.peekedFloors[1]?.content?.reactions?.upvoteCount)
+
+        vm.react(101, ReactionAction.Upvote)
+        advanceUntilIdle()
+
+        val updated = requireNotNull(vm.uiState.value.peekedFloors[1]?.content?.reactions)
+        assertEquals(41, updated.upvoteCount)
+        assertTrue(updated.upvoted)
+        assertEquals(41, vm.uiState.value.readingIndex?.nestedGraph?.floorContentByNumber?.get(1)?.content?.reactions?.upvoteCount)
+    }
+
+    @Test
+    fun `disabling nested replies keeps ReadingIndex nestedGraph uninitialized until explicitly opened`() = runTest(dispatcher) {
+        val floor1 = FakePostRemoteDataSource.content("一楼").copy(commentId = 1, floor = "#1", authorName = "轻舟", authorUid = 11)
+        val floor2 = FakePostRemoteDataSource.content("二楼").copy(
+            commentId = 2,
+            floor = "#2",
+            authorName = "homelab_er",
+            authorUid = 12,
+            nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), InlineNode.Text(" 同意")))),
+        )
+        remote.detailResult = { postId, page ->
+            FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(
+                comments = listOf(floor1, floor2),
+            )
+        }
+        val settingsFlow = MutableStateFlow(UserSettings(nestedReplyMode = NestedReplyMode.OFF))
+        val vm = PostDetailViewModel(42, repository, session, settings = settingsFlow, dispatchers = dispatchers)
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        val index = requireNotNull(state.readingIndex)
+        assertEquals(NestedReplyMode.OFF, state.nestedReplyMode)
+        assertFalse(index.isNestedGraphInitialized)
+
+        val visibleUids = state.visibleReplyAuthorUids(setOf(1L), index)
+        assertEquals(setOf(11L), visibleUids)
+        assertFalse(index.isNestedGraphInitialized)
+
+        vm.openConversation(1)
+        advanceUntilIdle()
+        assertTrue(requireNotNull(vm.uiState.value.readingIndex).isNestedGraphInitialized)
+        assertEquals(listOf(2), vm.uiState.value.readingIndex?.nestedGraph?.conversationChildren(1)?.map { it.floorNumber })
+    }
+
+    @Test
+    fun `scanning conversation pages leaves Room and tracked baseline untouched even after recreating ViewModel`() =
+        runTest(dispatcher) {
+            val tracked = TrackedThreadStore(database.trackedThreadDao(), clock)
+            tracked.track(42, "thread 42", commentCount = 10)
+            remote.detailResult = { postId, page ->
+                val start = (page - 1) * 10 + 1
+                val detail = FakePostRemoteDataSource.detail(postId, page, commentCount = 10, totalPages = 3)
+                detail.copy(
+                    comments = detail.comments.mapIndexed { i, c ->
+                        val floorNum = start + i
+                        val nodes =
+                            if (floorNum == 30) {
+                                listOf(
+                                    RichNode.Paragraph(
+                                        listOf(
+                                            InlineNode.QuoteRef("tester", "#1", "/post-$postId-1#1"),
+                                            InlineNode.Text(" 跨页尾楼回复"),
+                                        ),
+                                    ),
+                                )
+                            } else {
+                                c.nodes
+                            }
+                        c.copy(
+                            commentId = 1000L + floorNum,
+                            floor = "#$floorNum",
+                            nodes = nodes,
+                            reactions = PostReactions(upvoteCount = 1, upvoted = false),
+                        )
+                    },
+                )
+            }
+            val vm = viewModel(trackedThreads = tracked)
+            advanceUntilIdle()
+            assertEquals(listOf(10), tracked.all().map { it.lastKnownCount })
+
+            // Scan all pages from inside the conversation drawer while the reader is still on page 1.
+            vm.openConversation(1)
+            vm.scanConversationPages()
+            advanceUntilIdle()
+            val index = requireNotNull(vm.uiState.value.readingIndex)
+            assertEquals(listOf(30), index.nestedGraph.conversationChildren(1).map { it.floorNumber })
+            assertEquals(3, index.threadLoadedPageCount)
+            assertEquals(1, vm.uiState.value.lastLoadedPage)
+            assertEquals(1..1, repository.cachedPages(42))
+            assertEquals(listOf(10), tracked.all().map { it.lastKnownCount })
+
+            // Closing the sheet, reacting on page 1, and even exiting and re-entering the thread
+            // with a fresh ViewModel on the same Room database must still preserve baseline #10.
+            vm.closeConversation()
+            advanceUntilIdle()
+            vm.react(1001L, ReactionAction.Upvote)
+            advanceUntilIdle()
+            assertEquals(listOf(10), tracked.all().map { it.lastKnownCount })
+
+            val reentered = viewModel(trackedThreads = tracked)
+            advanceUntilIdle()
+            assertEquals(1, reentered.uiState.value.lastLoadedPage)
+            assertEquals(listOf(10), tracked.all().map { it.lastKnownCount })
+
+            // Once the reader actually navigates to page 3, the tracked baseline advances to #30.
+            reentered.loadPage(3)
+            advanceUntilIdle()
+            assertEquals(listOf(30), tracked.all().map { it.lastKnownCount })
+        }
+
+    @Test
+    fun `refreshing the thread clears stale peeked floors and re-peeking a page drops deleted floors`() =
+        runTest(dispatcher) {
+            val floor1 = FakePostRemoteDataSource.content("一楼").copy(commentId = 1, floor = "#1", authorName = "轻舟")
+            val floor12 = FakePostRemoteDataSource.content("十二楼保留").copy(
+                commentId = 12,
+                floor = "#12",
+                authorName = "u12",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), InlineNode.Text(" 保留")))),
+            )
+            val floor13 = FakePostRemoteDataSource.content("十三楼稍后被删").copy(
+                commentId = 13,
+                floor = "#13",
+                authorName = "u13",
+                nodes = listOf(RichNode.Paragraph(listOf(InlineNode.QuoteRef("轻舟", "#1", "/post-42-1#1"), InlineNode.Text(" 将删")))),
+            )
+            var page2Comments = listOf(floor12, floor13)
+            remote.detailResult = { postId, page ->
+                FakePostRemoteDataSource.detail(postId, page, totalPages = 2).copy(
+                    comments = if (page == 1) listOf(floor1) else page2Comments,
+                )
+            }
+            val vm = viewModel()
+            advanceUntilIdle()
+
+            vm.openConversation(1)
+            vm.scanConversationPages()
+            advanceUntilIdle()
+            assertEquals(listOf(12, 13), vm.uiState.value.readingIndex?.nestedGraph?.conversationChildren(1)?.map { it.floorNumber })
+
+            // Server deletes #13 from page 2; refreshing the thread invalidates stale peeked floors.
+            page2Comments = listOf(floor12)
+            vm.closeConversation()
+            vm.refresh()
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.peekedFloors.isEmpty())
+            assertTrue(vm.uiState.value.scannedConversationPages.isEmpty())
+
+            // Re-scanning page 2 populates only the surviving #12 without reviving deleted #13.
+            vm.openConversation(1)
+            vm.scanConversationPages()
+            advanceUntilIdle()
+            assertEquals(listOf(12), vm.uiState.value.readingIndex?.nestedGraph?.conversationChildren(1)?.map { it.floorNumber })
+        }
+
     private fun givenReplyAuthors() {
         remote.detailResult = { postId, page ->
             FakePostRemoteDataSource.detail(postId, page, totalPages = 1).copy(
@@ -1867,6 +2649,7 @@ private class GatedReactionRepository(
     private val delegate: PostRepository,
     private val gate: CompletableDeferred<Unit>? = null,
     private val failure: Throwable? = null,
+    private val outcome: ReactionOutcome = ReactionOutcome(current = -1, coin = null),
 ) : PostRepository by delegate {
     var calls = 0
 
@@ -1874,9 +2657,10 @@ private class GatedReactionRepository(
         postId: Long,
         commentId: Long,
         action: ReactionAction,
-    ) {
+    ): ReactionOutcome {
         calls++
         gate?.await()
         failure?.let { throw it }
+        return outcome
     }
 }

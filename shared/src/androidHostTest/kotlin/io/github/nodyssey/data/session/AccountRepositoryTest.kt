@@ -6,6 +6,7 @@ import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.core.net.NodeSeekJsonClient
 import io.github.nodyssey.data.AssetsRepository
 import io.github.nodyssey.data.AttendanceMode
+import io.github.nodyssey.data.MessageDraft
 import io.github.nodyssey.data.NetworkAssetsRepository
 import io.github.nodyssey.data.NetworkCreditRepository
 import io.github.nodyssey.data.NetworkProfileRepository
@@ -40,6 +41,7 @@ import io.github.plaza.core.net.UploadProgress
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -57,6 +59,133 @@ import kotlin.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccountRepositoryTest {
+    // Bug: the page's profile lookup holds the account lock and drops the first switch.
+    @Test
+    fun `switch cancels a waiting refresh and changes accounts on the first request`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        fixture.complete { fixture.accounts.add() }
+        fixture.login(2)
+        val cancelled = fixture.holdRefresh()
+
+        fixture.accounts.switch(1)
+        runCurrent()
+
+        assertTrue(cancelled.isCompleted)
+        fixture.accounts.state.first { !it.busy && it.activeUid == 1L }
+        assertEquals(1L, fixture.vault.read().activeUid)
+        assertNull(fixture.accounts.state.value.failure)
+    }
+
+    @Test
+    fun `add cancels a waiting refresh and opens sign in on the first request`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        val cancelled = fixture.holdRefresh()
+
+        fixture.accounts.add()
+        runCurrent()
+
+        assertTrue(cancelled.isCompleted)
+        fixture.accounts.state.first { !it.busy && it.adding }
+        assertEquals(1L, fixture.vault.read().pending?.previousUid)
+        assertNull(fixture.accounts.state.value.failure)
+    }
+
+    @Test
+    fun `remove cancels a waiting refresh and removes the account on the first request`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        val cancelled = fixture.holdRefresh()
+
+        fixture.accounts.remove(1)
+        runCurrent()
+
+        assertTrue(cancelled.isCompleted)
+        fixture.accounts.state.first { !it.busy && it.accounts.isEmpty() }
+        assertFalse(fixture.session.peek().isSignedIn)
+        assertTrue(fixture.vault.read().accounts.isEmpty())
+        assertNull(fixture.accounts.state.value.failure)
+    }
+
+    @Test
+    fun `a switch waits for a background save that already holds the account lock`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        fixture.complete { fixture.accounts.add() }
+        fixture.login(2)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        fixture.beforeCapture = {
+            entered.complete(Unit)
+            release.await()
+        }
+        val saving = async {
+            fixture.accounts.remember(UserProfile(2, "updated-2", ""), fixture.session.peek().fingerprint)
+        }
+        entered.await()
+
+        fixture.accounts.switch(1)
+        runCurrent()
+        assertEquals(2L, fixture.accounts.state.value.activeUid)
+        assertEquals(1L, fixture.accounts.state.value.switchingUid)
+        release.complete(Unit)
+        saving.await()
+        fixture.accounts.state.first { !it.busy && it.activeUid == 1L }
+
+        assertEquals(1L, fixture.vault.read().activeUid)
+        assertNull(fixture.accounts.state.value.switchingUid)
+        assertEquals("updated-2", fixture.vault.read().accounts.single { it.account.uid == 2L }.account.name)
+    }
+
+    @Test
+    fun `repeated switch requests during an active switch do not start another transition`() = runTest {
+        val fixture = Fixture(this)
+        fixture.login(1)
+        fixture.complete { fixture.accounts.add() }
+        fixture.login(2)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val replacements = mutableListOf<String>()
+        val revision = fixture.accounts.state.value.revision
+        fixture.afterReplace = {
+            replacements += it
+            entered.complete(Unit)
+            release.await()
+        }
+        fixture.accounts.switch(1)
+        entered.await()
+
+        fixture.accounts.switch(1)
+        fixture.accounts.switch(2)
+        runCurrent()
+        release.complete(Unit)
+        fixture.accounts.state.first { !it.busy && it.revision > revision }
+        runCurrent()
+
+        assertEquals(listOf("session=1"), replacements)
+        assertFalse(fixture.accounts.state.value.busy)
+        assertEquals(revision + 1, fixture.accounts.state.value.revision)
+        assertEquals(1L, fixture.vault.read().activeUid)
+    }
+
+    @Test
+    fun `refresh can retry saving a signed in account while adding`() = runTest {
+        val fixture = Fixture(this)
+        fixture.complete { fixture.accounts.add() }
+        fixture.captureFailure = IllegalStateException("capture failed")
+        fixture.login(1)
+        assertTrue(fixture.accounts.state.value.adding)
+        assertEquals(AccountFailure.STORAGE, fixture.accounts.state.value.failure)
+        fixture.captureFailure = null
+
+        fixture.accounts.refresh()
+        fixture.accounts.state.first { !it.adding && it.activeUid == 1L }
+
+        assertEquals(1L, fixture.vault.read().activeUid)
+        assertNull(fixture.accounts.state.value.failure)
+    }
+
     // Bug: a failed fingerprint permanently suppresses saving a now-readable login.
     @Test
     fun `a failed cookie snapshot can be saved again under the same session`() = runTest {
@@ -450,6 +579,69 @@ class AccountRepositoryTest {
         assertEquals(1L, fixture.accounts.state.value.activeUid)
     }
 
+    // Bug: removing the current account fails to clear all local drafts, mail, and offline downloads, or removes other saved accounts.
+    @Test
+    fun `removing the current account clears login, mail, post, reply, and message drafts, and offline downloads`() = runTest {
+        val fixture = Fixture(this)
+        var mailCleared = 0
+        fixture.login(1)
+        fixture.draft("keep-1")
+        fixture.replyDraft("reply-1")
+        fixture.complete { fixture.accounts.add() }
+        fixture.login(2)
+        val fingerprint2 = fixture.session.peek().fingerprint
+        val message2 = fixture.settings.messageDrafts.open(fingerprint2, uid = 99)
+        fixture.settings.messageDrafts.save(message2, MessageDraft(text = "private-2"))
+        fixture.draft("drop-2")
+        fixture.replyDraft("reply-2")
+        fixture.offline.hasCopy = true
+        fixture.clearMail = { mailCleared++ }
+
+        fixture.complete { fixture.accounts.remove(2) }
+
+        assertNull(fixture.accounts.state.value.activeUid)
+        assertFalse(fixture.session.peek().isSignedIn)
+        assertEquals("", fixture.cookies.capture())
+        assertEquals(1, mailCleared)
+        assertTrue(fixture.postDrafts.data.first().asMap().isEmpty())
+        assertTrue(fixture.commentDrafts.data.first().asMap().isEmpty())
+        assertFalse(fixture.settings.messageDrafts.open(fingerprint2, uid = 99).initial.hasContent)
+        assertFalse(fixture.offline.hasCopy)
+        assertEquals(listOf(1L), fixture.vault.read().accounts.map { it.account.uid })
+    }
+
+    // Bug: removing a non-current account expands cleanup to the active account's mail, drafts, or offline downloads.
+    @Test
+    fun `removing a non-current account keeps the active session, mail, drafts, and offline downloads`() = runTest {
+        val fixture = Fixture(this)
+        var mailCleared = 0
+        fixture.login(1)
+        fixture.draft("drop-1")
+        fixture.replyDraft("reply-1")
+        fixture.complete { fixture.accounts.add() }
+        fixture.login(2)
+        val fingerprint2 = fixture.session.peek().fingerprint
+        val message2 = fixture.settings.messageDrafts.open(fingerprint2, uid = 99)
+        fixture.settings.messageDrafts.save(message2, MessageDraft(text = "keep-msg-2"))
+        fixture.draft("keep-2")
+        fixture.replyDraft("reply-2")
+        fixture.offline.hasCopy = true
+        fixture.clearMail = { mailCleared++ }
+
+        fixture.accounts.remove(1)
+        fixture.accounts.state.first { it.accounts.map { account -> account.uid } == listOf(2L) }
+
+        assertEquals(2L, fixture.accounts.state.value.activeUid)
+        assertTrue(fixture.session.peek().isSignedIn)
+        assertEquals("session=2", fixture.cookies.capture())
+        assertEquals(0, mailCleared)
+        assertEquals("keep-2", fixture.postDrafts.data.first()[draftKey])
+        assertEquals("reply-2", fixture.commentDrafts.data.first()[draftKey])
+        assertEquals("keep-msg-2", fixture.settings.messageDrafts.open(fingerprint2, uid = 99).initial.text)
+        assertTrue(fixture.offline.hasCopy)
+        assertEquals(listOf(2L), fixture.vault.read().accounts.map { it.account.uid })
+    }
+
     // Bug: a failing keystore discards the only live session before it has been saved.
     @Test
     fun `failed secret persistence never replaces the active cookies`() = runTest {
@@ -722,6 +914,8 @@ class AccountRepositoryTest {
         var clearMail: suspend () -> Unit = {}
         var keepLoginOnClear = false
         var captureFailure: Exception? = null
+        var beforeCapture: suspend () -> Unit = {}
+        var beforeProfile: suspend (Boolean) -> Unit = {}
         val invalidSnapshots = mutableSetOf<String>()
         var replaceFailure: Exception? = null
         var afterReplace: suspend (String) -> Unit = {}
@@ -730,6 +924,7 @@ class AccountRepositoryTest {
         val cookies = object : AccountCookieStore {
             override suspend fun capture(): String {
                 captureFailure?.let { throw it }
+                beforeCapture()
                 return jar.cookieHeader(NodeSeekSite.BASE_URL).orEmpty()
             }
             override suspend fun replace(snapshot: String) {
@@ -744,7 +939,7 @@ class AccountRepositoryTest {
         val cipher = TestCipher()
         val vault = SavedAccountStore(testPreferenceStore(test.backgroundScope, "accounts"), cipher, "test-site")
         val postDrafts = testPreferenceStore(test.backgroundScope, "posts")
-        private val commentDrafts = testPreferenceStore(test.backgroundScope, "comments")
+        val commentDrafts = testPreferenceStore(test.backgroundScope, "comments")
         val settings = SettingsRepository(testPreferenceStore(test.backgroundScope, "settings"))
         var now = 1_783_814_400_000L
         val attendanceFailures = mutableMapOf<Long, SiteError>()
@@ -771,11 +966,30 @@ class AccountRepositoryTest {
         )
         val accounts = repository()
 
-        fun repository() = AccountRepository(vault, cookies, session, AccountRequestGate(), local, currentProfile = {
+        fun repository() = AccountRepository(vault, cookies, session, AccountRequestGate(), local, currentProfile = { refresh ->
+            beforeProfile(refresh)
             val uid = cookies.capture().substringAfter("session=").toLong()
             if (uid == rejectedUid) throw SiteException(SiteError.LoginRequired)
             UserProfile(uid, "account-$uid", "")
         }, stopPlatformRequests = {}, scope = test, legacyAttendance = { settings.automaticAttendance.config.first() })
+
+        suspend fun holdRefresh(): CompletableDeferred<Unit> {
+            val entered = CompletableDeferred<Unit>()
+            val cancelled = CompletableDeferred<Unit>()
+            beforeProfile = { refresh ->
+                if (!refresh) {
+                    entered.complete(Unit)
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        cancelled.complete(Unit)
+                    }
+                }
+            }
+            accounts.refresh()
+            entered.await()
+            return cancelled
+        }
 
         fun attendanceRunner(): MultiAccountAttendance {
             val dispatcher = StandardTestDispatcher(test.testScheduler)
@@ -840,6 +1054,10 @@ class AccountRepositoryTest {
 
         suspend fun draft(text: String) {
             postDrafts.edit { it[draftKey] = text }
+        }
+
+        suspend fun replyDraft(text: String) {
+            commentDrafts.edit { it[draftKey] = text }
         }
     }
 

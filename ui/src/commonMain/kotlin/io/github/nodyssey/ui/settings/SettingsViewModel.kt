@@ -22,10 +22,15 @@ import io.github.nodyssey.data.proxy.ProxySettings
 import io.github.nodyssey.data.proxy.ProxyType
 import io.github.nodyssey.data.proxy.routes
 import io.github.nodyssey.data.session.SessionRepository
+import io.github.nodyssey.data.settings.AccountBadgeStyle
 import io.github.nodyssey.data.settings.AppLanguage
+import io.github.nodyssey.data.settings.DisplayDensity
+import io.github.nodyssey.data.settings.NestedReplyMode
+import io.github.nodyssey.data.settings.PadLayoutMode
 import io.github.nodyssey.data.settings.PostReplyStyle
 import io.github.nodyssey.data.settings.ReadMarkStyle
 import io.github.nodyssey.data.settings.ReportFormat
+import io.github.nodyssey.data.settings.ScrollDamping
 import io.github.nodyssey.data.settings.SettingsRepository
 import io.github.nodyssey.data.settings.ThemeMode
 import io.github.nodyssey.data.settings.UserSettings
@@ -96,7 +101,8 @@ class SettingsViewModel(
             proxy.config,
             doh?.settings?.config ?: flowOf(null),
             titleKeywords.blockRules,
-        ) { host, proxy, doh, blockKeywords ->
+            doh?.pausedForProxy ?: flowOf(false),
+        ) { host, proxy, doh, blockKeywords, dohPaused ->
             SettingsEntries(
                 imageHostProvider = host.provider,
                 imageHostConnected = host.isConfigured,
@@ -104,7 +110,8 @@ class SettingsViewModel(
                 // requests it is about go through one — an address switched on but left half-typed
                 // routes nothing, and reads as off.
                 proxy = proxy.takeIf { it.routes(ProxyClientKind.FORUM) }?.let { ProxyEndpoint(it.type, it.host, it.port) },
-                dohChain = doh?.let { if (it.resolvesOverHttps()) it.chain else emptyList() },
+                dohChain = doh?.let { if (it.resolvesOverHttps() && !dohPaused) it.chain else emptyList() },
+                dohPausedForProxy = dohPaused,
                 blockKeywordCount = blockKeywords.size,
             )
         }
@@ -126,6 +133,7 @@ class SettingsViewModel(
                 imageHostConnected = entries.imageHostConnected,
                 proxy = entries.proxy,
                 dohChain = entries.dohChain,
+                dohPausedForProxy = entries.dohPausedForProxy,
                 blockKeywordCount = entries.blockKeywordCount,
                 hasNetworkCheck = hasNetworkCheck,
                 // Read off the shared updater rather than checked here: the answer is already in
@@ -146,6 +154,18 @@ class SettingsViewModel(
     /** 明暗 is the one theme control 设置 kept; the rest are on [ThemeSettingsViewModel]. */
     fun setThemeMode(value: ThemeMode) {
         viewModelScope.launch { settings.setThemeMode(value) }
+    }
+
+    fun setLiquidThemeEnabled(value: Boolean) {
+        viewModelScope.launch { settings.setLiquidThemeEnabled(value) }
+    }
+
+    fun setLiquidSoundEnabled(value: Boolean) {
+        viewModelScope.launch { settings.setLiquidSoundEnabled(value) }
+    }
+
+    fun setLiquidSoundVolume(value: Float) {
+        viewModelScope.launch { settings.setLiquidSoundVolume(value) }
     }
 
     /** 已读标记 — what a list does with a thread that has already been opened. */
@@ -175,12 +195,32 @@ class SettingsViewModel(
         viewModelScope.launch { settings.setOneHandMode(value) }
     }
 
+    fun setSharedElementTransition(value: Boolean) {
+        viewModelScope.launch { settings.setSharedElementTransition(value) }
+    }
+
     fun setPredictiveBack(value: Boolean) {
         viewModelScope.launch { settings.setPredictiveBack(value) }
     }
 
     fun setPostReplyStyle(value: PostReplyStyle) {
         viewModelScope.launch { settings.setPostReplyStyle(value) }
+    }
+
+    fun setNestedReplyMode(value: NestedReplyMode) {
+        viewModelScope.launch { settings.setNestedReplyMode(value) }
+    }
+
+    fun setReplyActionsSpread(value: Boolean) {
+        viewModelScope.launch { settings.setReplyActionsSpread(value) }
+    }
+
+    fun setAccountBadgeStyle(value: AccountBadgeStyle) {
+        viewModelScope.launch { settings.setAccountBadgeStyle(value) }
+    }
+
+    fun setHideUserSignatures(value: Boolean) {
+        viewModelScope.launch { settings.setHideUserSignatures(value) }
     }
 
     fun setShowAuthorAccountInfo(value: Boolean) {
@@ -197,6 +237,18 @@ class SettingsViewModel(
 
     fun setDisplayRefreshRate(value: Int) {
         viewModelScope.launch { settings.setDisplayRefreshRate(value) }
+    }
+
+    fun setPadLayoutMode(value: PadLayoutMode) {
+        viewModelScope.launch { settings.setPadLayoutMode(value) }
+    }
+
+    fun setDisplayDensity(value: DisplayDensity) {
+        viewModelScope.launch { settings.setDisplayDensity(value) }
+    }
+
+    fun setScrollDamping(value: ScrollDamping) {
+        viewModelScope.launch { settings.setScrollDamping(value) }
     }
 
     fun setFontScale(value: Float) {
@@ -229,6 +281,10 @@ class SettingsViewModel(
 
     fun setHomePageBar(value: Boolean) {
         viewModelScope.launch { settings.setHomePageBar(value) }
+    }
+
+    fun setShowHomePinnedPosts(value: Boolean) {
+        viewModelScope.launch { settings.setShowHomePinnedPosts(value) }
     }
 
     fun setClipboardPostPrompt(value: Boolean) {
@@ -316,6 +372,7 @@ data class SettingsUiState(
      * is absent where the system has no such switch.
      */
     val dohChain: List<DohServer>? = null,
+    val dohPausedForProxy: Boolean = false,
     /**
      * Whether 网络自检 exists on this platform. A plain flag rather than a nullable state like
      * [dohChain], because there is nothing about it to report in a subtitle: the row either leads
@@ -334,5 +391,6 @@ private data class SettingsEntries(
     val imageHostConnected: Boolean,
     val proxy: ProxyEndpoint?,
     val dohChain: List<DohServer>?,
+    val dohPausedForProxy: Boolean,
     val blockKeywordCount: Int,
 )

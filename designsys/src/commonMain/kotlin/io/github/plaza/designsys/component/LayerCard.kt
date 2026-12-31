@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaLayers
-import io.github.plaza.designsys.theme.cardBorderStroke
+import io.github.plaza.designsys.theme.cardOutlineStroke
 import io.github.plaza.designsys.theme.cardShadow
 
 /**
@@ -47,9 +47,7 @@ val LayerPageGutter = 8.dp
  * this way.
  *
  * A Material [Card] underneath rather than a `Box` with a background, so the press ripple, the click
- * semantics and the shape clip are Material's. The shadow is drawn beside it rather than through the
- * card's own `elevation`, because Material's elevation shadow is a single hard-edged ambient shadow
- * the platform draws in its own colour; the design asks for two soft layers in the page's hue.
+ * semantics and the shape clip are Material's. [cardShadow] follows the page's shadow policy.
  */
 @Composable
 fun LayerCard(
@@ -74,7 +72,7 @@ fun LayerCard(
                 else -> layers.card
             },
         )
-    val border = layers.cardBorderStroke
+    val border = layers.cardOutlineStroke
     val shadowed = modifier.cardShadow(shape, layers.shadows)
     val body: @Composable ColumnScope.() -> Unit = {
         Column(
@@ -84,7 +82,9 @@ fun LayerCard(
         )
     }
     if (onClick != null) {
-        Card(onClick = onClick, modifier = shadowed, shape = shape, colors = colors, border = border, content = body)
+        PressHighlight(shape) { source, highlight ->
+            Card(onClick = onClick, interactionSource = source, modifier = shadowed.then(highlight), shape = shape, colors = colors, border = border, content = body)
+        }
     } else {
         Card(modifier = shadowed, shape = shape, colors = colors, border = border, content = body)
     }

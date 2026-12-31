@@ -13,18 +13,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,7 +37,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.nodyssey.data.sticker.StickerSourceError
 import io.github.nodyssey.data.sticker.StickerSubscription
 import io.github.nodyssey.ui.resources.Res
-import io.github.nodyssey.ui.resources.action_back
 import io.github.nodyssey.ui.resources.action_cancel
 import io.github.nodyssey.ui.resources.sticker_manage_github
 import io.github.nodyssey.ui.resources.sticker_manage_list_separator
@@ -61,12 +55,17 @@ import io.github.nodyssey.ui.resources.sticker_sources_meta
 import io.github.nodyssey.ui.resources.sticker_sources_meta_total
 import io.github.nodyssey.ui.resources.sticker_sources_subscribe_new
 import io.github.nodyssey.ui.resources.sticker_update_action
+import io.github.plaza.designsys.component.AdaptiveAlertDialog
+import io.github.plaza.designsys.component.AdaptiveTopBar
+import io.github.plaza.designsys.component.GlassAction
 import io.github.plaza.designsys.component.InlineBanner
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerPageGutter
-import io.github.plaza.designsys.component.OneHandTopAppBar
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
+import io.github.plaza.designsys.component.PlazaSnackbar
 import io.github.plaza.designsys.component.SectionNote
+import io.github.plaza.designsys.component.TopBarAction
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.readableWidth
@@ -98,21 +97,27 @@ fun StickerSourcesRoute(
     Scaffold(
         modifier = modifier.nestedScroll(appBarState.nestedScrollConnection),
         topBar = {
-            OneHandTopAppBar(
+            AdaptiveTopBar(
                 title = stringResource(Res.string.sticker_manage_github),
                 state = appBarState,
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.action_back))
-                    }
-                },
-                actions = {
-                    FilledTonalButton(
-                        onClick = { viewModel.checkUpdates(force = true) },
-                        enabled = !checking && subscriptions.isNotEmpty(),
-                        modifier = Modifier.padding(end = Spacing.sm),
-                    ) { Text(stringResource(Res.string.sticker_sources_check_all)) }
-                },
+                onBack = onBack,
+                actions =
+                listOf(
+                    TopBarAction(
+                        glass = GlassAction(
+                            label = stringResource(Res.string.sticker_sources_check_all),
+                            onClick = { viewModel.checkUpdates(force = true) },
+                            enabled = !checking && subscriptions.isNotEmpty(),
+                        ),
+                        compose = {
+                            FilledTonalButton(
+                                onClick = { viewModel.checkUpdates(force = true) },
+                                enabled = !checking && subscriptions.isNotEmpty(),
+                                modifier = Modifier.padding(end = Spacing.sm),
+                            ) { Text(stringResource(Res.string.sticker_sources_check_all)) }
+                        },
+                    ),
+                ),
             )
         },
     ) { padding ->
@@ -150,7 +155,7 @@ fun StickerSourcesRoute(
                         onClick = { navigation.openAdd(StickerAddTab.GITHUB, null) },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        PlazaIcon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.size(Spacing.sm))
                         Text(stringResource(Res.string.sticker_sources_subscribe_new))
                     }
@@ -161,23 +166,23 @@ fun StickerSourcesRoute(
                     delay(4_000)
                     notice = null
                 }
-                Snackbar(modifier = Modifier.align(Alignment.BottomCenter).padding(Spacing.md)) { Text(current.text) }
+                PlazaSnackbar(message = current.text, modifier = Modifier.align(Alignment.BottomCenter).padding(Spacing.md))
             }
         }
     }
 
     confirming?.let { slug ->
-        AlertDialog(
-            onDismissRequest = { confirming = null },
-            title = { Text(stringResource(Res.string.sticker_manage_unsubscribe_confirm, slug)) },
-            text = { Text(stringResource(Res.string.sticker_manage_unsubscribe_body)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.unsubscribe(slug)
-                    confirming = null
-                }) { Text(stringResource(Res.string.sticker_manage_unsubscribe), color = MaterialTheme.colorScheme.error) }
+        AdaptiveAlertDialog(
+            onDismiss = { confirming = null },
+            title = stringResource(Res.string.sticker_manage_unsubscribe_confirm, slug),
+            message = stringResource(Res.string.sticker_manage_unsubscribe_body),
+            confirmLabel = stringResource(Res.string.sticker_manage_unsubscribe),
+            onConfirm = {
+                viewModel.unsubscribe(slug)
+                confirming = null
             },
-            dismissButton = { TextButton(onClick = { confirming = null }) { Text(stringResource(Res.string.action_cancel)) } },
+            dismissLabel = stringResource(Res.string.action_cancel),
+            destructive = true,
         )
     }
 }
@@ -192,7 +197,7 @@ private fun SourceCard(
 ) {
     LayerCard(onClick = if (gone) null else onOpen, contentPadding = PaddingValues(Spacing.md)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
-            Icon(
+            PlazaIcon(
                 if (gone) PlazaIcons.FolderOff else PlazaIcons.FolderZip,
                 contentDescription = null,
                 tint = if (gone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
@@ -205,7 +210,7 @@ private fun SourceCard(
                     color = if (gone) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (!gone) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(20.dp))
+            if (!gone) PlazaIcon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(20.dp))
         }
         when {
             gone -> {

@@ -3,6 +3,7 @@ package io.github.nodyssey.ui.settings
 import io.github.nodyssey.data.dns.DefaultDohServers
 import io.github.nodyssey.data.dns.DnsResolution
 import io.github.nodyssey.data.dns.DnsResolutionTester
+import io.github.nodyssey.data.dns.DnsSource
 import io.github.nodyssey.data.dns.DohCapabilities
 import io.github.nodyssey.data.dns.DohConfig
 import io.github.nodyssey.data.dns.DohConfigProblem
@@ -10,8 +11,12 @@ import io.github.nodyssey.data.dns.DohProvider
 import io.github.nodyssey.data.dns.DohServer
 import io.github.nodyssey.data.dns.DohServerProblem
 import io.github.nodyssey.data.dns.DohSettings
+import io.github.nodyssey.data.dns.DohSupport
+import io.github.nodyssey.data.dns.EchStatus
+import io.github.plaza.core.AppClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -32,13 +37,20 @@ class DohSettingsViewModelTest {
     private val settings = FakeDohSettings()
     private val tester = FakeDnsResolutionTester()
 
-    /** Android's answers by default; Apple's — one server at a time — where a test says so. */
-    private fun viewModel(ordered: Boolean = true) =
-        DohSettingsViewModel(
+    private val generation = MutableStateFlow(0L)
+    private val paused = MutableStateFlow(false)
+    private val clock = AppClock { 1234L }
+
+    private fun support(ordered: Boolean = true, resolver: DnsResolutionTester = tester) =
+        DohSupport(
             settings,
-            tester,
+            resolver,
             DohCapabilities(canChooseRecordTypes = ordered, canFallBackToSystem = ordered, triesServersInOrder = ordered),
+            networkGeneration = generation,
+            pausedForProxy = paused,
         )
+
+    private fun viewModel(ordered: Boolean = true) = DohSettingsViewModel(support(ordered), clock)
 
     private fun DohSettingsViewModel.ids() = uiState.value.servers.map { it.id }
 
@@ -56,6 +68,7 @@ class DohSettingsViewModelTest {
         val viewModel = viewModel()
         advanceUntilIdle()
 
+        viewModel.setSmartRoute(false)
         viewModel.toggleServer("GOOGLE")
         viewModel.moveServer("GOOGLE", 0)
         viewModel.addServer()
@@ -84,6 +97,7 @@ class DohSettingsViewModelTest {
     /** What is saved is the order on screen: that is the order `AppDns` asks them in. */
     @Test
     fun `保存 commits the servers in the order they were arranged`() = runTest(dispatcher) {
+        settings.saved.value = DohConfig(smartRoute = false)
         val viewModel = viewModel()
         advanceUntilIdle()
 
@@ -96,6 +110,8 @@ class DohSettingsViewModelTest {
 
         assertEquals(listOf("CLOUDFLARE", "WEISHIAIR"), settings.saved.value.chain.map { it.id })
         assertEquals(true, settings.saved.value.fallbackToSystem)
+        // Selecting multiple servers hides the switch. Saving must not undo an earlier opt-out.
+        assertEquals(false, settings.saved.value.smartRoute)
         assertNull(viewModel.uiState.value.problem)
     }
 
@@ -271,9 +287,9 @@ class DohSettingsViewModelTest {
         assertEquals(DefaultDohServers.map { it.id }, viewModel.ids())
     }
 
-    /** 测试解析 asks the live resolver, so it has to save the draft before the answer means anything. */
+    /** 测试连接 asks the live resolver, so it has to save the draft before the answer means anything. */
     @Test
-    fun `测试解析 saves first then reports the addresses`() = runTest(dispatcher) {
+    fun `测试连接 saves first then reports the addresses`() = runTest(dispatcher) {
         val viewModel = viewModel()
         advanceUntilIdle()
 
@@ -304,6 +320,102 @@ class DohSettingsViewModelTest {
         viewModel.toggleServer("CLOUDFLARE")
         assertNull(viewModel.uiState.value.testFailure)
     }
+
+    @Test
+    fun `reopening settings reuses the check only on the network that ran it`() = runTest(dispatcher) {
+        val doh = support()
+        val first = DohSettingsViewModel(doh, clock)
+        advanceUntilIdle()
+        first.test()
+        advanceUntilIdle()
+
+        val reopened = DohSettingsViewModel(doh, clock)
+        advanceUntilIdle()
+        assertEquals(EchStatus.ACCEPTED, reopened.uiState.value.resolution?.ech)
+        assertEquals(1234L, reopened.uiState.value.testedAtMillis)
+        assertEquals(1, tester.calls)
+
+        generation.value++
+        advanceUntilIdle()
+        assertNull(reopened.uiState.value.resolution)
+        assertNull(reopened.uiState.value.testedAtMillis)
+        assertNull(doh.recentCheck)
+    }
+
+    @Test
+    fun `changing the fallback policy discards the previous connection verdict`() = runTest(dispatcher) {
+        val viewModel = viewModel()
+        advanceUntilIdle()
+        viewModel.test()
+        advanceUntilIdle()
+        assertEquals(EchStatus.ACCEPTED, viewModel.uiState.value.resolution?.ech)
+
+        viewModel.setFallbackToSystem(true)
+        assertNull(viewModel.uiState.value.resolution)
+        assertNull(viewModel.uiState.value.testedAtMillis)
+    }
+
+    @Test
+    fun `a resolver edit cancels an in-flight check before it can replace the new draft`() = runTest(dispatcher) {
+        val waiting = object : DnsResolutionTester {
+            override suspend fun resolve(): Result<DnsResolution> = awaitCancellation()
+        }
+        val viewModel = DohSettingsViewModel(support(resolver = waiting), clock)
+        advanceUntilIdle()
+        viewModel.test()
+        advanceUntilIdle()
+        assertEquals(true, viewModel.uiState.value.testing)
+
+        viewModel.toggleServer("GOOGLE")
+        advanceUntilIdle()
+        assertEquals(false, viewModel.uiState.value.testing)
+        assertNull(viewModel.uiState.value.resolution)
+        assertEquals(listOf("WEISHIAIR", "GOOGLE"), viewModel.ticked())
+    }
+
+    @Test
+    fun `proxy suspension blocks the DNS probe and preserves the user's enabled preference`() = runTest(dispatcher) {
+        paused.value = true
+        val viewModel = viewModel()
+        advanceUntilIdle()
+
+        viewModel.test()
+        viewModel.setEnabled(false)
+        advanceUntilIdle()
+        assertEquals(0, tester.calls)
+        assertEquals(true, settings.saved.value.enabled)
+        assertEquals(true, viewModel.uiState.value.pausedForProxy)
+
+        paused.value = false
+        advanceUntilIdle()
+        viewModel.test()
+        advanceUntilIdle()
+        assertEquals(1, tester.calls)
+        assertEquals(false, viewModel.uiState.value.pausedForProxy)
+    }
+
+    @Test
+    fun `connecting a proxy cancels an in-flight DNS probe`() = runTest(dispatcher) {
+        var cancelled = false
+        val waitingTester = object : DnsResolutionTester {
+            override suspend fun resolve(): Result<DnsResolution> = try {
+                awaitCancellation()
+            } finally {
+                cancelled = true
+            }
+        }
+        val viewModel = DohSettingsViewModel(support(resolver = waitingTester), clock)
+        advanceUntilIdle()
+        viewModel.test()
+        advanceUntilIdle()
+        assertEquals(true, viewModel.uiState.value.testing)
+
+        paused.value = true
+        advanceUntilIdle()
+        assertEquals(true, cancelled)
+        assertEquals(false, viewModel.uiState.value.testing)
+        assertNull(viewModel.uiState.value.resolution)
+    }
 }
 
 private class FakeDohSettings : DohSettings {
@@ -324,7 +436,7 @@ private class FakeDnsResolutionTester : DnsResolutionTester {
     var calls = 0
         private set
     var result: Result<DnsResolution> =
-        Result.success(DnsResolution("www.nodeseek.com", listOf("104.21.32.1"), elapsedMillis = 42))
+        Result.success(DnsResolution("www.nodeseek.com", listOf("104.21.32.1"), 42, DnsSource.DOH, EchStatus.ACCEPTED))
 
     override suspend fun resolve(): Result<DnsResolution> {
         calls++

@@ -1,6 +1,6 @@
 <resources>
     <string name="site_switch_failed">切换站点失败，已返回原站点，请稍后重试</string>
-    <string name="app_name">Nodyssey</string>
+    <string name="app_name">Nodyssey Air</string>
 
     <!-- 屏幕阅读器焦点落在进度指示器上时读出的名字；见 Modifier.describedAsLoading -->
     <string name="loading_indicator_label">加载中</string>
@@ -14,6 +14,8 @@
     <string name="report_show_source">查看原始报告</string>
     <string name="report_total_score">总分</string>
     <string name="report_score_rank">排名 %1$s</string>
+    <string name="report_theme">报告配色</string>
+    <string name="report_theme_follow_app">跟随应用</string>
     <string name="report_open_fullscreen">全屏查看</string>
     <!-- 原始终端报告的缩放栏；百分比按钮恢复原始字号，适应宽度恢复完整预览 -->
     <string name="report_zoom_fit">适应宽度</string>
@@ -91,6 +93,7 @@
     <string name="post_last_reply_by">%1$s 最后回复于 %2$s</string>
     <string name="post_view_count">%1$d 浏览</string>
     <string name="post_badge_pinned">置顶</string>
+    <string name="post_badge_hot">热评</string>
     <!-- 加精: the site labels its own marker 推荐阅读, so the a11y label says the same thing -->
     <string name="post_badge_awarded">推荐阅读</string>
     <string name="post_badge_locked">已锁帖</string>
@@ -104,6 +107,8 @@
     <string name="post_edited_at">编辑于 %1$s</string>
 
     <!-- Post composer -->
+    <string name="composer_title_edit">编辑帖子</string>
+    <string name="composer_title_new">发帖</string>
     <string name="composer_title_hint">一句话说清主题</string>
     <string name="composer_body_hint">写下正文，支持 Markdown…</string>
     <string name="composer_title_count">%1$d/%2$d</string>
@@ -133,6 +138,16 @@
     <string name="composer_publish_unknown">请稍后重试</string>
     <string name="composer_preview_empty">正文预览会显示在这里</string>
     <string name="composer_just_now">刚刚</string>
+    <!-- 站点相对时间（`3h 27min ago`）按读者语言重写，只保留最大的单位 -->
+    <string name="site_time_date">%1$d月%2$d日</string>
+    <string name="site_time_full_date">%1$d年%2$d月%3$d日</string>
+    <string name="site_time_just_now">刚刚</string>
+    <string name="site_time_minutes">%1$d 分钟前</string>
+    <string name="site_time_hours">%1$d 小时前</string>
+    <string name="site_time_days">%1$d 天前</string>
+    <string name="site_time_weeks">%1$d 周前</string>
+    <string name="site_time_months">%1$d 个月前</string>
+    <string name="site_time_years">%1$d 年前</string>
     <string name="composer_view_content">内容</string>
     <string name="composer_view_preview">预览</string>
     <string name="composer_view_compare">对照</string>
@@ -232,7 +247,8 @@
     <string name="post_reply_preview_title">预览 · 回复</string>
     <string name="post_reply_preview_title_floor">预览 · 回复 #%1$d</string>
     <string name="post_reply_draft_saved">草稿已保存 %1$s</string>
-    <string name="post_reply_quote_remove">移除回复对象</string>
+    <string name="post_reply_add_target">添加回复对象</string>
+    <string name="post_reply_quote_remove">移除回复对象 %1$s</string>
     <string name="post_reply_publish_failed">发布失败：%1$s，草稿已保留</string>
     <string name="post_reply_publish_unavailable">评论发布接口尚未接入</string>
     <string name="post_quote_prefix">#%1$d</string>
@@ -265,7 +281,8 @@
     <string name="tab_profile">我的</string>
 
     <!-- Search: authenticated remote results and condition-aware local history -->
-    <string name="search_hint">搜索帖子</string>
+    <string name="search_hint">搜索帖子或粘贴链接</string>
+    <string name="search_open_post_link">打开帖子</string>
     <!-- 首页顶部的搜索框占位：点它进搜索页，帖子和用户都能搜。 -->
     <string name="home_search_hint">搜索帖子或用户</string>
     <string name="search_hint_board">在 %1$s 版块搜帖子</string>
@@ -382,6 +399,11 @@
     <string name="settings_refresh_rate">屏幕刷新率</string>
     <string name="settings_refresh_rate_hint">不支持的档位置灰；实际刷新率由系统调度，较高档位可能增加耗电</string>
     <string name="settings_refresh_rate_value">%1$d Hz</string>
+    <!-- 仅平板/iPad 显示：宽屏横屏下点击列表项时采用双栏并排还是单开整页。 -->
+    <string name="settings_pad_layout_mode">平板布局</string>
+    <string name="settings_pad_layout_mode_hint">横屏宽屏下打开帖子、通知和私信的呈现方式</string>
+    <string name="settings_pad_layout_mode_split">双栏</string>
+    <string name="settings_pad_layout_mode_single">整页</string>
     <string name="settings_theme_light">浅色</string>
     <string name="settings_theme_dark">深色</string>
     <string name="settings_theme_mode">明暗</string>
@@ -491,6 +513,8 @@
     <string name="settings_sticker_size">表情大小</string>
     <!-- The sample line the 表情大小 slider redraws live, next to two real stickers -->
     <string name="settings_sticker_preview_caption">表情就这么大</string>
+    <!-- 表情大小预览的第二行，用来对比行内表情对下行间距的影响 -->
+    <string name="settings_sticker_preview_follow">再看下一行的间距。</string>
     <!-- 设置 › 外观 › 搜索结果显示头像：结果卡片左侧的楼主头像，可关、可调大小 -->
     <string name="settings_search_avatar">搜索结果显示头像</string>
     <string name="settings_search_avatar_hint">结果卡片左侧显示楼主头像，找人更快；关掉后标题能多几个字</string>
@@ -499,7 +523,11 @@
     <string name="settings_search_avatar_preview">用头像找人，往往比认名字快</string>
     <!-- 阅读字号的预览句：说明自己在预览什么，不借一段假帖子 -->
     <string name="settings_text_preview">这是阅读字号的预览，帖子正文和列表标题会按这个大小显示。</string>
-    <string name="settings_content">内容</string>
+    <string name="settings_section_lists">列表</string>
+    <string name="settings_section_thread">帖子</string>
+    <string name="settings_section_interaction">操作</string>
+    <string name="settings_section_compose">发帖</string>
+    <string name="settings_section_storage">存储</string>
     <string name="settings_app_links">站内链接</string>
     <string name="settings_app_links_hint_on">已开启：在别的 App 里点 NodeSeek 的帖子、用户、通知链接会直接进来</string>
     <!-- 设置主页「站内链接」的第二行：系统把 NodeSeek 链接交给本 App / 仍交给浏览器 -->
@@ -510,6 +538,8 @@
     <string name="settings_report_format_source">终端原貌</string>
     <string name="settings_home_page_bar">首页翻页栏</string>
     <string name="settings_home_page_bar_hint">在首页右下角显示页码</string>
+    <string name="settings_show_home_pinned_posts">显示首页置顶帖</string>
+    <string name="settings_show_home_pinned_posts_hint">关闭后隐藏首页各版块的置顶帖子，不影响搜索</string>
     <!-- 设置 › 内容：回到 App 时若剪贴板里是帖子链接，弹一条可点「打开」的提示（仅 Android，iOS 每次读剪贴板都会弹系统授权框） -->
     <string name="settings_clipboard_post">识别剪贴板中的帖子</string>
     <string name="settings_clipboard_post_hint">回到 App 时询问是否打开复制的帖子链接</string>
@@ -521,7 +551,7 @@
     <string name="settings_clear_cache">清除缓存</string>
     <string name="settings_clear_cache_size">图片与帖子缓存 %1$s</string>
     <string name="settings_about">关于</string>
-    <string name="settings_about_app">关于 Nodyssey</string>
+    <string name="settings_about_app">关于 Nodyssey Air</string>
     <string name="settings_version">v%1$s</string>
     <string name="settings_update_on_launch">启动时检查更新</string>
     <string name="settings_update_dev_channel">接收 dev 版更新</string>
@@ -570,6 +600,7 @@
     <string name="doh_title">加密 DNS</string>
     <string name="doh_master_title">启用加密 DNS</string>
     <string name="doh_master_hint">App 内的请求改用 DoH 解析域名；手机上的其它 App 照常</string>
+    <string name="doh_paused_for_proxy">加密 DNS 因代理暂停；关闭代理后恢复原设置。</string>
     <string name="doh_provider_title">解析服务商</string>
     <string name="doh_provider_alidns">阿里 DNS</string>
     <string name="doh_provider_weishiair">Weishiair DoH（ECH）</string>
@@ -600,15 +631,43 @@
     <string name="doh_bootstrap_label">引导 IP（可选）</string>
     <string name="doh_bootstrap_placeholder">多个用逗号隔开；留空就用系统 DNS 解析上面这个域名</string>
     <string name="doh_bootstrap_invalid">这里只能填 IP，多个用逗号隔开</string>
+    <string name="doh_smart_route_title">本地优选线路</string>
+    <string name="doh_smart_route_hint">仅用于 NodeSeek。从日本和美西节点获取候选地址，在本机选出并记住较快的线路。</string>
     <string name="doh_ipv6_title">同时查 IPv6 地址</string>
     <string name="doh_ipv6_hint">关掉只查 A 记录；网络没有 IPv6 时能少发一次查询</string>
     <string name="doh_fallback_title">解析失败时回退系统 DNS</string>
     <string name="doh_fallback_hint">DoH 服务器连不上时不至于整个 App 断网，代价是这时候又拿回被污染的解析结果</string>
     <string name="doh_save">保存</string>
     <string name="doh_saved">已保存</string>
-    <string name="doh_test">测试解析</string>
-    <string name="doh_test_result">%1$s → %2$s（%3$s ms）</string>
-    <string name="doh_test_failure">解析失败（%1$s）</string>
+    <string name="doh_test">测试连接</string>
+    <string name="doh_test_result">%1$s（%2$s）</string>
+    <string name="doh_test_failure">检测失败（%1$s）</string>
+    <string name="doh_test_last">最近检测 · %1$s</string>
+    <string name="doh_test_site">站点连接</string>
+    <string name="doh_test_addresses">IP 地址</string>
+    <string name="doh_test_system">系统 DNS</string>
+    <string name="doh_test_cache">DoH 缓存</string>
+    <string name="doh_test_resolved">DoH 解析成功</string>
+    <string name="doh_test_fallback">系统 DNS 回退</string>
+    <string name="doh_test_route">优选线路</string>
+    <string name="doh_test_japan">日本</string>
+    <string name="doh_test_us_west">美西</string>
+    <string name="doh_test_config">ECH 配置</string>
+    <string name="doh_test_received">已获取</string>
+    <string name="doh_test_missing">未获取</string>
+    <string name="doh_test_handshake">ECH 握手</string>
+    <string name="doh_test_accepted">已确认加密</string>
+    <string name="doh_test_not_used">未使用 ECH</string>
+    <string name="doh_test_rejected">服务器拒绝了 ECH</string>
+    <string name="doh_test_not_established">握手未完成</string>
+    <string name="doh_test_unknown">无法确认</string>
+    <string name="doh_test_dns_failed">DNS 解析失败</string>
+    <string name="doh_test_config_failed">没有可用的 ECH 配置</string>
+    <string name="doh_test_tcp_failed">TCP 连接失败</string>
+    <string name="doh_test_tls_failed">TLS 握手失败</string>
+    <string name="doh_test_certificate_failed">证书验证失败</string>
+    <string name="doh_test_http_failed">HTTP 请求失败</string>
+    <string name="doh_test_failed">连接失败</string>
     <string name="doh_limits_title">加密 DNS 与 ECH</string>
     <string name="doh_limits_encrypted_only_hint">这台设备上，开着的时候解析不出来就是解析不出来，不会退回明文 DNS；系统里已经配了加密 DNS 的话，以系统那份为准。</string>
     <string name="doh_limits_hint">DoH 可避免 DNS 污染。App 在 Android 8–16 内置支持 ECH 的 TLS 库，Android 17 及以上使用系统实现；读取 HTTPS 记录中的 ECH 配置，在服务端支持时加密握手域名，可能解决按 SNI 阻断的问题。ECH 不能解决目标 IP 被封或其他连接故障；解析成功也不代表一定能连接。</string>
@@ -623,7 +682,7 @@
     <string name="network_check_copy">复制结果</string>
     <string name="network_check_copied">已复制</string>
     <!-- 网络自检报告顶部的结论卡：只看论坛那一项，更新源失败时补一行 -->
-    <string name="network_check_summary_ok">论坛可以正常访问</string>
+    <string name="network_check_summary_ok">论坛首页请求成功</string>
     <string name="network_check_summary_failed">论坛无法访问</string>
     <string name="network_check_summary_updates">更新源：%1$s</string>
 
@@ -665,7 +724,38 @@
     <string name="network_check_yes">是</string>
     <string name="network_check_no">否</string>
 
-    <string name="network_check_section_forum">论坛</string>
+    <string name="network_check_section_forum">论坛首页探测</string>
+    <string name="network_check_post_failure_title">最近一次帖子请求失败</string>
+    <string name="network_check_search_failure_title">最近一次搜索请求失败</string>
+    <string name="network_check_web_view_cookie_names">内置网页的 Cookie 名称</string>
+    <string name="network_check_post_failure_available_cookies">请求时可用的 Cookie 名称（系统 Cookie 库）</string>
+    <string name="network_check_total_time">总耗时</string>
+    <string name="network_check_post_failure_none">尚无记录</string>
+    <string name="network_check_post_failure_hint">帖子和搜索请求返回 HTTP 4xx/5xx 时，各保存最近一条脱敏记录，保留 7 天。搜索词、Cookie 值和正文不会保存。首页探测成功不代表帖子或搜索可访问。</string>
+    <string name="network_check_post_failure_clear">清除失败记录</string>
+    <string name="network_check_post_failure_time">发生时间（UTC）</string>
+    <string name="network_check_post_failure_request">请求地址</string>
+    <string name="network_check_post_failure_final">最终地址</string>
+    <string name="network_check_post_failure_headers">响应特征</string>
+    <string name="network_check_post_failure_body">错误页特征</string>
+    <string name="network_check_post_failure_sent_cookies">请求 Cookie 名称</string>
+    <string name="network_check_post_failure_received_cookies">响应 Cookie 名称</string>
+    <string name="network_check_post_failure_connection">当时的连接</string>
+    <string name="network_check_section_egress">出口对比</string>
+    <string name="network_check_egress_native">原生请求</string>
+    <string name="network_check_egress_webview">内置网页</string>
+    <string name="network_check_egress_same_address">出口地址</string>
+    <string name="network_check_egress_same">相同</string>
+    <string name="network_check_egress_different">不同</string>
+    <string name="network_check_egress_incomparable">无法比较</string>
+    <string name="network_check_egress_failed">失败：%1$s</string>
+    <string name="network_check_egress_failure_timeout">超时</string>
+    <string name="network_check_egress_failure_network">网络错误</string>
+    <string name="network_check_egress_failure_unreadable">无法读取</string>
+    <string name="network_check_egress_failure_unavailable">不可用</string>
+    <string name="network_check_webview_inspect_title">允许电脑调试内置网页</string>
+    <string name="network_check_webview_inspect_subtitle_chrome">仅本次运行有效。打开后用电脑 Chrome 访问 chrome://inspect 查看内置网页；会暴露网页里的登录状态，排查完请关闭。</string>
+    <string name="network_check_webview_inspect_subtitle_safari">仅本次运行有效（iOS 16.4 及以上）。打开后在 Mac Safari 的「开发」菜单中检查内置网页；排查完请关闭。</string>
     <string name="network_check_section_updates">更新源</string>
     <string name="network_check_status">结果</string>
     <string name="network_check_stage">最远连接阶段</string>
@@ -699,11 +789,11 @@
 
     <string name="network_check_hint_title">这份报告说明什么</string>
     <string name="network_check_hint_layers">DNS、连接、首字节三项大而下载快，是在等；三项都小而下载慢，才是带宽被限。进度条一点点爬属于后者。</string>
-    <string name="network_check_hint_custom_tab">帖子里的链接是交给上面那个 App 打开的，流量算它的，不算 Nodyssey 的。它和默认浏览器不是同一个的时候，「App 里慢、浏览器里快」多半就是这个原因——VPN 的分应用代理是按 App 算的。</string>
+    <string name="network_check_hint_custom_tab">帖子里的链接是交给上面那个 App 打开的，流量算它的，不算 Nodyssey Air 的。它和默认浏览器不是同一个的时候，「App 里慢、浏览器里快」多半就是这个原因——VPN 的分应用代理是按 App 算的。</string>
     <string name="network_check_hint_scope">论坛和更新源分开测：只有一边慢，是那条线路的问题；两边都慢，是这台设备的连接。</string>
 
     <!-- About & community (board f1). -->
-    <string name="about_title">关于 Nodyssey</string>
+    <string name="about_title">关于 Nodyssey Air</string>
     <string name="about_community_title">关于 · 社区</string>
     <string name="about_community_hint">论坛信息、联络方式与友站</string>
     <string name="about_version">版本 %1$s (%2$d)</string>
@@ -727,7 +817,7 @@
     <string name="about_update_cancel">取消</string>
     <string name="about_update_install">立即安装</string>
     <string name="about_update_open_release">在 GitHub 查看 ↗</string>
-    <string name="about_update_permission_hint">系统要求你先允许 Nodyssey 安装应用，开一次就行。</string>
+    <string name="about_update_permission_hint">系统要求你先允许 Nodyssey Air 安装应用，开一次就行。</string>
     <string name="about_update_permission_action">去开启</string>
     <string name="about_install_failed_blocked">系统拦下了这次安装，可能是应用商店的安全检查或设备策略。</string>
     <string name="about_install_failed_conflict">和已装的版本冲突，签名不同或版本更旧。可先卸载再装。</string>
@@ -744,8 +834,8 @@
     <string name="about_feedback">问题反馈</string>
     <string name="about_feedback_hint">在本分支的 GitHub Issues 反馈问题</string>
     <string name="about_app_telegram_group">Telegram 交流群</string>
-    <string name="about_app_telegram_group_hint">交流 Nodyssey、反馈问题与讨论新版本</string>
-    <string name="about_upstream">原项目与致谢</string>
+    <string name="about_app_telegram_group_hint">交流 Nodyssey Air、反馈问题与讨论新版本</string>
+    <string name="about_upstream">原项目 Nodyssey 与致谢</string>
     <string name="about_changelog">更新日志</string>
     <string name="about_help">使用帮助</string>
     <string name="about_help_hint">被当成 bug 的那几件事，和不容易撞见的用法</string>
@@ -793,7 +883,7 @@
     <string name="changelog_failed_hint">更新日志读自项目发布的版本清单，可稍后重试。</string>
     <string name="changelog_all_releases">查看全部 Releases ↗</string>
 
-    <string name="licenses_summary">Nodyssey 是 GPL-3.0 开源软件，并使用下列主要开源组件。点击条目可查看对应源码与许可信息。</string>
+    <string name="licenses_summary">Nodyssey Air 是 GPL-3.0 开源软件，并使用下列主要开源组件。点击条目可查看对应源码与许可信息。</string>
     <string name="licenses_app_section">本应用</string>
     <string name="licenses_dependencies_section">主要运行时依赖</string>
     <string name="licenses_lockfile_note">完整且精确的传递依赖版本以源码仓库中的 app/gradle.lockfile 为准。</string>
@@ -820,7 +910,7 @@
     <string name="notify_quiet_hours_hint">23:00 – 07:00 · 时段内静默收取，不发通知</string>
     <string name="notify_channels_section">通知类别 · 映射 Android 通知渠道</string>
     <string name="notify_mail">邮箱新邮件</string>
-    <string name="notify_mail_hint">后台按上方频率检查默认邮箱；前台自动快速检查并显示应用内提醒</string>
+    <string name="notify_mail_hint">后台按上方频率检查当前选择的邮箱范围；前台自动快速检查并显示应用内提醒</string>
     <string name="notify_telegram_title">想要即时提醒？</string>
     <string name="notify_telegram_body">绑定 Telegram 后由站点即时转发未读消息</string>
     <string name="notify_telegram_action">去绑定</string>
@@ -974,8 +1064,13 @@
     <string name="status_challenge_body">%1$s 开启了访问保护。在浏览器里点一下验证，马上就能回来继续刷。</string>
     <string name="status_challenge_footnote">验证在应用内置浏览器中完成，通过后自动返回列表</string>
 
+    <string name="status_security_check_title">论坛正在进行安全检查</string>
+    <string name="status_security_check_body_webview">%1$s 临时开启了浏览器安全检查，App 的直接请求暂时过不去。可以先在网页中打开阅读，或稍后再试。</string>
+    <string name="status_security_check_body_external">%1$s 临时开启了浏览器安全检查，App 内置网页也不被支持。可以用浏览器打开阅读，或稍后再试。</string>
     <string name="status_sign_in_title">需要登录后查看</string>
     <string name="status_sign_in_title_board">「%1$s」需要登录后查看</string>
+    <string name="status_post_sign_in_body">登录 %1$s 后会自动重新加载这个帖子。</string>
+    <string name="status_post_unavailable_title">帖子不存在或你没有阅读权限</string>
     <string name="status_sign_in_body">登录 %1$s 账号后即可浏览本版块的内容。登录成功会自动返回并重新加载。</string>
     <string name="status_sign_in_secondary">先逛逛别的版块</string>
     <!-- 搜索 needs a session of its own: signed out, `/search` answers with a 302 to Google. -->
@@ -1018,7 +1113,6 @@
     <string name="profile_guest_benefit_attendance_hint">每日 6–7 个</string>
     <string name="profile_sign_in">登录 %1$s</string>
     <string name="profile_sign_in_hint">在内置浏览器中完成，应用不保存你的密码</string>
-    <string name="profile_guest_section">游客也可以用</string>
 
     <string name="status_signed_in_title">已登录 %1$s</string>
     <string name="status_signed_in_body">应用现在会带着你的登录状态请求内容，内版这类版块可以直接看了。收藏、通知和签到都能用了。</string>
@@ -1055,6 +1149,10 @@
     <string name="space_message">私信</string>
     <string name="space_follow">关注</string>
     <string name="space_following">已关注</string>
+    <string name="space_copy_name">复制用户名</string>
+    <string name="space_copy_uid">复制 UID</string>
+    <string name="space_name_copied">用户名已复制</string>
+    <string name="space_uid_copied">UID 已复制</string>
     <string name="space_uid">UID %1$d</string>
     <string name="space_uid_bio">UID %1$d · %2$s</string>
     <string name="space_bio">Bio</string>
@@ -1177,7 +1275,8 @@
     <!-- Image viewer (8h) -->
     <string name="viewer_page">%1$d / %2$d</string>
     <!-- 查看器底部的手势提示（8g） -->
-    <string name="viewer_gesture_hint">双击放大 · 下拉关闭</string>
+    <string name="viewer_gesture_hint">双击放大 · 长按更多 · 下拉关闭</string>
+    <string name="viewer_zoom_hint">双击或双指缩放 · 长按更多</string>
     <string name="viewer_save">保存</string>
     <string name="viewer_saved">已保存到相册</string>
     <string name="viewer_save_failed">保存失败，稍后再试</string>
@@ -1188,10 +1287,183 @@
     <string name="action_load_anyway">仍要加载</string>
 
     <!-- Community tools (9a) -->
+    <string name="probe_title">服务器探针</string>
+    <string name="probe_subtitle">查看自建面板的服务器状态</string>
+    <string name="probe_add">添加面板</string>
+    <string name="probe_edit">编辑面板</string>
+    <string name="probe_remove">移除面板</string>
+    <string name="probe_remove_prompt">移除「%1$s」及其本地数据？</string>
+    <string name="probe_no_nodes">面板没有公开节点</string>
+    <string name="probe_updated_at">更新于 %1$s</string>
+    <string name="probe_cached_at">上次数据 · %1$s</string>
+    <string name="probe_name">名称（选填）</string>
+    <string name="probe_address">HTTPS 面板地址</string>
+    <string name="probe_monitor_kind">极简探针</string>
+    <string name="probe_test_and_save">测试并保存</string>
+    <string name="probe_online">在线</string>
+    <string name="probe_online_alerting">在线 · 告警</string>
+    <string name="probe_offline">离线</string>
+    <string name="probe_no_data">暂无数据</string>
+    <string name="probe_node_missing">服务器已不在面板中</string>
+    <string name="probe_last_sample">最后上报</string>
+    <string name="probe_latency_title">延迟与丢包</string>
+    <string name="probe_history_title">历史趋势</string>
+    <string name="probe_history_latency">延迟</string>
+    <string name="probe_history_empty">这个时段暂无历史数据</string>
+    <string name="probe_history_gap">虚线表示采样中断</string>
+    <string name="probe_history_one_sample">这个时段只有一个有效采样</string>
+    <string name="probe_latency_empty">暂无延迟数据</string>
+    <string name="probe_memory">内存</string>
+    <string name="probe_disk">磁盘</string>
+    <string name="probe_download">下载速度</string>
+    <string name="probe_upload">上传速度</string>
+    <string name="probe_error_address">请输入 HTTPS 面板的首页地址。</string>
+    <string name="probe_error_access">面板拒绝访问，请检查公开访问设置或重新认证。</string>
+    <string name="probe_error_credentials">凭据校验失败，请检查账号、密码、两步验证码或 API Key。</string>
+    <string name="probe_error_two_factor_required">该账号已开启两步验证，请输入 6 位动态验证码。</string>
+    <string name="probe_error_password_login_disabled">该站点已禁用密码登录，请改用 API Key 认证。</string>
+    <string name="probe_error_challenge">面板开启了人机验证（Turnstile），无法直接读取公开接口。</string>
+    <string name="probe_error_turnstile">此面板需要完成一次 Turnstile 验证后才能读取受保护的数据。</string>
+    <string name="probe_verify_turnstile">手动验证</string>
+    <string name="probe_turnstile_title">验证此面板</string>
+    <string name="probe_turnstile_verified">验证已完成；如需保存，请点“测试并保存”。</string>
+    <string name="probe_turnstile_load_failed">无法加载验证组件，请检查地址后重试。</string>
+    <string name="probe_error_format">无法读取面板数据，请检查面板类型、地址或版本。</string>
+    <string name="probe_error_network">暂时连不上面板，请稍后刷新。</string>
+    <string name="probe_error_storage">无法读写本地面板数据。</string>
+    <string name="probe_empty_title">添加服务器探针</string>
+    <string name="probe_empty_description">支持 Komari、Lite、极简探针与 CF-Server-Monitor 面板，数据仅保存在本机。</string>
+    <string name="probe_all_panels">全部面板</string>
+    <string name="probe_panels_summary">%1$d 个面板</string>
+    <string name="probe_manage_panels">管理面板</string>
+    <string name="probe_status_all_online">全部在线</string>
+    <string name="probe_status_offline_count">%1$d 台离线</string>
+    <string name="probe_status_alert_count">%1$d 台告警</string>
+    <string name="probe_status_unknown_count">%1$d 台暂无数据</string>
+    <string name="probe_status_error">连接失败</string>
+    <string name="probe_spotlight_busiest">最忙</string>
+    <string name="probe_spotlight_alert">告警</string>
+    <string name="probe_spotlight_empty">暂无在线服务器数据</string>
+    <string name="probe_spotlight_retry_hint">面板连接失败，下拉或点击刷新重试</string>
+    <string name="probe_online_suffix">在线</string>
+    <string name="probe_filter_all">全部 %1$d</string>
+    <string name="probe_filter_online">在线 %1$d</string>
+    <string name="probe_filter_offline">离线 %1$d</string>
+    <string name="probe_filter_alert">告警 %1$d</string>
+    <string name="probe_sort_label">排序</string>
+    <string name="probe_sort_problems">异常优先</string>
+    <string name="probe_sort_expiry">到期最近</string>
+    <string name="probe_sort_cpu">CPU 从高到低</string>
+    <string name="probe_sort_memory">内存从高到低</string>
+    <string name="probe_sort_network">网速从高到低</string>
+    <string name="probe_sort_name">名称</string>
+    <string name="probe_sort_panel">面板顺序</string>
+    <string name="probe_search_hint">搜索节点、地区、分组或标签</string>
+    <string name="probe_search_empty_title">没有匹配的服务器</string>
+    <string name="probe_search_empty_body">换个关键词或清空当前筛选条件试试。</string>
+    <string name="probe_clear_filter">清空筛选</string>
+    <string name="probe_view_compact">切换紧凑列表</string>
+    <string name="probe_view_cards">切换仪表卡片</string>
+    <string name="probe_group_count">%1$d/%2$d 在线</string>
+    <string name="probe_kind_label">面板类型</string>
+    <string name="probe_cfsm_kind">CF-Server-Monitor</string>
+    <string name="probe_kind_komari_hint">读取 Komari 面板的公开节点与监控数据，无需账号密码。</string>
+    <string name="probe_kind_lite_hint">读取 Lite 面板节点、带宽与公开回程线路，公开站点免登录，私有站点或隐藏节点可选账密登录或 API Key。</string>
+    <string name="probe_kind_monitor_hint">读取极简探针的公开状态页，公开访问关闭后无法连接。</string>
+    <string name="probe_kind_cfsm_hint">读取部署在 Cloudflare 上的公开面板，开启人机验证或私有模式时无法连接。</string>
+    <string name="probe_auth_label">访问方式</string>
+    <string name="probe_auth_public">公开访问</string>
+    <string name="probe_auth_password">账密登录</string>
+    <string name="probe_auth_api_key">API Key</string>
+    <string name="probe_auth_username">用户名</string>
+    <string name="probe_auth_password_label">密码</string>
+    <string name="probe_auth_two_factor">两步验证码（选填）</string>
+    <string name="probe_auth_api_key_label">站点 API Key</string>
+    <string name="probe_auth_password_hint">仅在本机保存登录会话并自动续期，不存储明文密码。</string>
+    <string name="probe_auth_api_key_hint">适用于私有站点、隐藏节点，或开启了 2FA、Passkey、禁用密码登录的面板。</string>
+    <string name="probe_auth_session_saved">已保存登录会话（刷新时自动续期）</string>
+    <string name="probe_auth_api_key_saved">已保存 API Key</string>
+    <string name="probe_auth_relogin">重新登录</string>
+    <string name="probe_auth_replace_key">更换密钥</string>
+    <string name="probe_plan_bandwidth">线路带宽</string>
+    <string name="probe_plan_return_routes">回程线路</string>
+    <string name="probe_suspected_blocked">疑似被墙</string>
+    <string name="probe_suspected_blocked_high">疑似被墙 · 高置信</string>
+    <string name="probe_detail_suspected_blocked_banner">当前检测到该节点疑似存在回程阻断风险，此状态仅供参考，不代表已确认封锁。</string>
+    <string name="probe_detail_suspected_blocked_high_banner">当前检测到该节点高置信度疑似存在回程阻断风险，此状态仅供参考，不代表已确认封锁。</string>
+    <string name="probe_address_placeholder">https://status.example.com</string>
+    <string name="probe_name_placeholder">例如：香港节点、自建探针</string>
+    <string name="probe_testing">正在测试连接…</string>
+    <string name="probe_cores">%1$d 核</string>
+    <string name="probe_network">网络</string>
+    <string name="probe_load">系统负载</string>
+    <string name="probe_load_detail">5m %1$s · 15m %2$s</string>
+    <string name="probe_net_total">累计 ↓%1$s · ↑%2$s</string>
+    <string name="probe_uptime">运行时长</string>
+    <string name="probe_uptime_days_hours">%1$d天 %2$d小时</string>
+    <string name="probe_uptime_hours_minutes">%1$d小时 %2$d分</string>
+    <string name="probe_uptime_minutes">%1$d分钟</string>
+    <string name="probe_uptime_short_days">运行 %1$d天</string>
+    <string name="probe_uptime_short_hours">运行 %1$d小时</string>
+    <string name="probe_uptime_short_minutes">运行 %1$d分</string>
+    <string name="probe_processes">进程</string>
+    <string name="probe_connections">连接</string>
+    <string name="probe_swap">交换内存</string>
+    <string name="probe_system_facts">运行概览</string>
+    <string name="probe_plan_section">套餐与配置</string>
+    <string name="probe_plan_expiry">到期时间</string>
+    <string name="probe_plan_long_term">长期有效</string>
+    <string name="probe_plan_days_left">%1$d 天后到期</string>
+    <string name="probe_plan_expires_today">今天到期</string>
+    <string name="probe_plan_expired_days">已过期 %1$d 天</string>
+    <string name="probe_plan_price">价格</string>
+    <string name="probe_plan_free">免费</string>
+    <string name="probe_plan_once">%1$s 一次性</string>
+    <string name="probe_cycle_month">月</string>
+    <string name="probe_cycle_quarter">季</string>
+    <string name="probe_cycle_half_year">半年</string>
+    <string name="probe_cycle_year">年</string>
+    <string name="probe_cycle_years">%1$d 年</string>
+    <string name="probe_cycle_months">%1$d 个月</string>
+    <string name="probe_cycle_days">%1$d 天</string>
+    <string name="probe_plan_traffic_month">本月流量</string>
+    <string name="probe_plan_traffic_used">已用流量</string>
+    <string name="probe_plan_traffic_short">流量 %1$d%</string>
+    <string name="probe_plan_traffic_over_short">流量超出 %1$s</string>
+    <string name="probe_plan_traffic_remaining">剩余 %1$s</string>
+    <string name="probe_plan_traffic_exceeded">超出 %1$s</string>
+    <string name="probe_plan_traffic_reset">每月 %1$d 日重置</string>
+    <string name="probe_traffic_mode_sum">双向合计</string>
+    <string name="probe_traffic_mode_max">上下行取大</string>
+    <string name="probe_traffic_mode_min">上下行取小</string>
+    <string name="probe_traffic_mode_up">仅计上行</string>
+    <string name="probe_traffic_mode_down">仅计下行</string>
+    <string name="probe_plan_virt_arch">虚拟化 · 架构</string>
+    <string name="probe_plan_os">系统</string>
+    <string name="probe_plan_cpu_model">处理器</string>
+    <string name="probe_plan_tags">标签</string>
+    <string name="probe_plan_remark">公开备注</string>
+    <string name="probe_detail_offline_banner">服务器当前离线，以下为最后上报于 %1$s 的数据。</string>
+    <string name="probe_detail_unknown_banner">面板尚未收到这台服务器的最新上报数据。</string>
+    <string name="probe_detail_stale_banner">无法连接面板，当前显示上次保存于 %1$s 的缓存数据。</string>
+    <string name="probe_history_peak">峰值 %1$s</string>
+    <string name="probe_history_avg">均值 %1$s</string>
+    <string name="probe_history_range_short">%1$dH</string>
+    <string name="probe_history_drag_hint">点击或横向拖动曲线查看任意时刻读数</string>
+    <string name="probe_history_prev_sample">上一个采样点</string>
+    <string name="probe_history_next_sample">下一个采样点</string>
+    <string name="probe_history_latest_sample">回到最新采样点</string>
+    <string name="probe_latency_tap_hint">点击线路查看对应延迟趋势</string>
+    <string name="probe_latency_all_targets">全部对比</string>
+    <string name="probe_latency_more_targets">还有 %1$d 条线路，点击查看全部</string>
+    <string name="probe_latency_avg_short">均 %1$s</string>
+    <string name="probe_loss_badge">丢包 %1$s</string>
+
     <string name="tools_title">社区工具</string>
     <string name="tools_group_browse">逛</string>
     <string name="tools_group_play">玩</string>
     <string name="tools_group_watch">看</string>
+    <string name="tools_group_vps">估值工具</string>
     <string name="tools_award">推荐阅读</string>
     <string name="tools_award_subtitle">加精帖列表 · 与首页同款</string>
     <string name="tools_providers">合作商家</string>
@@ -1400,6 +1672,7 @@
     <!-- 插入星辰收款码, in the editors' APP menu -->
     <string name="composer_app_menu">APP</string>
     <string name="composer_insert_stardust">插入星辰收款码</string>
+    <string name="composer_insert_valuation">插入 VPS 估值</string>
     <string name="stardust_compose_title">插入星辰收款码</string>
     <string name="stardust_compose_amount">数额</string>
     <string name="stardust_compose_amount_hint">要收多少星辰</string>
@@ -1436,6 +1709,7 @@
     <string name="history_removed">已移除一条记录</string>
     <string name="history_undo">撤销</string>
     <!-- 保留条数 — the same rows are the unread baseline, so the picker has to say what a small number costs -->
+    <string name="history_limit_done">完成</string>
     <string name="history_limit_title">保留条数</string>
     <string name="history_limit_body">浏览记录同时是「已读」「N 条新回复」和帖子里「上次阅读」的判断依据。留得越少，读过的旧帖越早重新显示为未读，App 也越早忘掉你在那些帖子里读到了哪一楼。一条记录只是几个字段，一千条也远不到 1 MB。</string>
     <string name="history_limit_count">%1$d 条</string>
@@ -1462,7 +1736,8 @@
     <string name="imagehost_short_imgbb">imgbb</string>
     <string name="imagehost_short_custom">自定义图床</string>
 
-    <string name="imagehost_hint_nodeimage">网页版编辑器用的那家。密钥在 nodeimage.com 右上角「API」页面复制</string>
+    <string name="imagehost_hint_nodeimage">网页版编辑器用的那家。支持用当前论坛账号一键连接，也可手动粘贴 nodeimage.com 的 API Key</string>
+    <string name="imagehost_hint_nodeimage_manual">网页版编辑器用的那家。密钥在 nodeimage.com 右上角「API」页面复制</string>
     <string name="imagehost_hint_lsky">填自己搭的站点地址，令牌在兰空后台「设置 › 接口」生成</string>
     <string name="imagehost_hint_easyimage">填自己搭的站点地址，并在后台「图床安全 › 高级设置」里打开 API 上传。这家只有上传接口，看不了已上传列表</string>
     <string name="imagehost_hint_smms">在 sm.ms 登录后于「Dashboard › API Token」生成</string>
@@ -1514,6 +1789,13 @@
     <string name="imagehost_key_save">保存并连接</string>
     <string name="imagehost_key_replace">保存</string>
     <string name="imagehost_key_saved">已保存</string>
+    <string name="imagehost_auto_connect">一键连接 NodeImage</string>
+    <string name="imagehost_auto_sync">同步密钥</string>
+    <string name="imagehost_connecting">正在连接…</string>
+    <string name="imagehost_connected_notice">已连接 NodeImage</string>
+    <string name="imagehost_auto_connect_hint">使用当前论坛账号授权并同步密钥，仅保存在本机</string>
+    <string name="imagehost_manual_key">手动填写 API Key</string>
+    <string name="imagehost_manual_key_replace">手动更换 API Key</string>
     <string name="imagehost_key_cleared">已断开连接</string>
     <!-- 本机的密钥库（Android Keystore / iOS 钥匙串）拒绝写入时的结果：密钥没存下来，界面也不能说已保存。 -->
     <string name="imagehost_key_not_stored">没保存成功：本机的密钥库拒绝写入，密钥没有存下来</string>
@@ -1540,6 +1822,9 @@
     <string name="imagehost_error_unsupported">这个图床只提供上传接口，图片列表和删除要到它自己的网页上操作</string>
     <string name="imagehost_error_unparsable">看不懂图床的返回内容，自定义图床请检查「取值路径」是否填对</string>
     <string name="imagehost_error_insecure_link">图床给的是 http 链接，表情只收 https 链接</string>
+    <string name="imagehost_error_auth_rejected">NodeImage 未接受本次授权，请确认论坛已登录后重试</string>
+    <string name="imagehost_error_account_mismatch">NodeImage 授权账号与当前论坛账号不一致，请重新登录后重试</string>
+    <string name="imagehost_error_account_changed">当前登录账号已变化，请重新连接</string>
 
     <string name="composer_image_failed_reason">%1$s · %2$s</string>
     <string name="composer_upload_not_configured">尚未连接图床，请到 我的 › 账号设置 › 图床 选一个并填好密钥</string>
@@ -1549,25 +1834,23 @@
     <string name="composer_upload_network">网络异常</string>
     <!-- 收藏 · 独立页与离线下载（画板 i1） -->
     <string name="bookmarks_title">收藏</string>
-    <!-- 收藏总数，副标题的第一段（8e） -->
-    <string name="bookmarks_count">%1$d 篇</string>
     <string name="bookmarks_search">搜索收藏</string>
-    <string name="bookmarks_search_hint">搜标题或作者</string>
+    <string name="bookmarks_search_hint">搜本机收藏的标题或作者</string>
     <string name="bookmarks_search_clear">清空搜索</string>
-    <string name="bookmarks_filter_all">全部 %1$d</string>
+    <string name="bookmarks_filter_all">全部</string>
     <string name="bookmarks_filter_downloaded">已下载 %1$d</string>
     <string name="bookmarks_filter_new_replies">有新回复 %1$d</string>
     <string name="bookmarks_sort_site">收藏顺序</string>
     <string name="bookmarks_sort_replies">回复最多</string>
     <string name="bookmarks_sort_pending">未下载优先</string>
     <string name="bookmarks_stale">%1$s，这是上次同步的列表</string>
-    <string name="bookmarks_truncated">收藏太多，只读到前 %1$d 页，下面的计数按已读到的算</string>
+    <string name="bookmarks_load_more">加载更多</string>
     <string name="bookmarks_empty_title">还没有收藏</string>
     <string name="bookmarks_empty_body">帖子右上角的星标会把它收进这里，收藏是帖子级的，站点不提供分组和备注。</string>
     <string name="bookmarks_empty_filter_title">这个筛选下没有帖子</string>
     <string name="bookmarks_empty_filter_body">换一个筛选，或者先下载几篇。</string>
     <string name="bookmarks_empty_search_title">没有匹配的收藏</string>
-    <string name="bookmarks_empty_search_body">换个词试试，搜索只看标题和作者。</string>
+    <string name="bookmarks_empty_search_body">试试别的标题关键词或作者名。</string>
     <string name="bookmarks_selected">已选 %1$d 项</string>
     <string name="bookmarks_select_all">全选</string>
     <string name="bookmarks_select_none">取消全选</string>
@@ -1576,7 +1859,7 @@
     <string name="bookmarks_remove">移出收藏</string>
     <string name="bookmarks_removed">已移出 %1$d 篇收藏</string>
     <string name="bookmarks_remove_failed">移出收藏失败：%1$s</string>
-    <string name="bookmarks_download_all">全部下载 · %1$d 篇</string>
+    <string name="bookmarks_download_all">下载 %1$d 篇</string>
     <string name="bookmarks_selection_size">%1$d 项 · 约 %2$s</string>
     <string name="bookmarks_selection_partial">其中 %1$d 项已离线，将只补新回复</string>
     <string name="bookmarks_selection_all_new">都还没有离线内容</string>
@@ -1668,7 +1951,7 @@
     <string name="onboarding_done">开始使用</string>
     <string name="onboarding_progress">第 %1$d 屏，共 %2$d 屏</string>
 
-    <string name="onboarding_welcome_title">欢迎使用 Nodyssey</string>
+    <string name="onboarding_welcome_title">欢迎使用 Nodyssey Air</string>
     <string name="onboarding_welcome_body">%1$s 的第三方客户端</string>
 
     <string name="onboarding_one_hand_title">单手模式</string>
@@ -1779,9 +2062,16 @@
     <string name="block_tab_users">用户</string>
     <string name="block_tab_titles">标题</string>
     <string name="keywords_regex_toggle">正则表达式</string>
+    <string name="keywords_regex_description">按标题内容匹配；关闭时按普通关键词匹配</string>
+    <string name="keywords_section_scope">监控范围</string>
+    <string name="keywords_section_rules">匹配规则</string>
     <string name="keywords_regex_placeholder">输入正则表达式，标题里能匹配到就算</string>
     <string name="keywords_regex_invalid">这条正则表达式写得不对</string>
     <string name="keywords_rule_regex">正则表达式</string>
+    <string name="keywords_alert_categories">监控版块</string>
+    <string name="keywords_alert_category_unavailable">%1$s（不在当前版块列表）</string>
+    <string name="keywords_alert_exclusions">排除词</string>
+    <string name="keywords_alert_exclusions_hint">标题包含这些词时不提醒，以逗号分隔</string>
     <string name="block_titles_footer">标题含这些词、或能被这些正则表达式匹配到的帖子，不出现在首页、版块和搜索里；匹配不区分大小写。只存在这台手机上，不随账号走；「临时显示被屏蔽内容」打开时也会一并显示。</string>
     <!-- 通知设置里 App 自己的两种提醒：关键词命中新帖、追踪的帖子有新回复 -->
     <string name="notify_app_alerts_section">App 提醒</string>
@@ -1795,7 +2085,6 @@
     <string name="tracked_threads_untrack">取消追踪 %1$s</string>
     <!-- 帖子详情溢出菜单 -->
     <string name="post_track_thread">追踪新回复</string>
-    <string name="post_untrack_thread">取消追踪</string>
     <string name="post_tracked">已追踪，有新回复会通知你</string>
     <string name="post_track_full">最多追踪 50 个帖子，先取消几个</string>
     <!-- 通知页单手空白区里的一次性说明气泡，关掉就不再出现 -->
@@ -1976,7 +2265,6 @@
     <string name="post_only_author">只看楼主</string>
     <string name="post_author_replies">楼主回复</string>
     <string name="post_all_replies">全部回复</string>
-    <string name="post_sort_ascending">↕ 正序</string>
     <string name="post_author_scan">正在查找楼主回复 · 已检查 %1$d / %2$d 页</string>
     <string name="post_author_scan_retry">加载未完成，点此重试</string>
     <string name="post_author_empty">暂无楼主回复</string>
@@ -1995,18 +2283,39 @@
     <string name="post_loaded_scroll_position">已加载回复的滚动位置</string>
     <string name="post_floor_range">楼层范围：0–%1$d</string>
     <string name="post_reading_end">已读到最后一条回复</string>
+    <string name="settings_shared_element">共享元素转场</string>
+    <string name="settings_shared_element_hint">打开帖子时，标题和头像从列表移到详情页</string>
     <string name="settings_predictive_back">预测式返回动画</string>
     <string name="settings_predictive_back_hint">滑动返回时预览上一页；关闭后松手再返回</string>
     <string name="settings_search_history_limit">搜索历史保留数量</string>
     <string name="settings_search_history_limit_hint">帖子和用户搜索分别保存，减少数量会删除较早记录</string>
     <string name="settings_search_history_limit_count">每类 %1$d 条</string>
+    <!-- 设置 › 外观：统一收紧首页与帖子回复为圆角分组列表，不改变正文字号与行高。 -->
+    <string name="settings_display_density">界面密度</string>
+    <string name="settings_display_density_hint">首页与帖子回复收紧为紧凑分组列表，一屏展示更多内容</string>
+    <string name="settings_display_density_standard">标准</string>
+    <string name="settings_display_density_compact">紧凑</string>
+    <string name="settings_scroll_damping">滚动阻尼</string>
+    <string name="settings_scroll_damping_hint">松手后列表惯性滑行的远近，阻尼越强停得越早</string>
+    <string name="settings_scroll_damping_standard">标准</string>
+    <string name="settings_scroll_damping_moderate">适中</string>
+    <string name="settings_scroll_damping_strong">强</string>
     <string name="settings_post_reply_style">帖子回复样式</string>
     <string name="settings_post_reply_style_hint">选择连续阅读的排版方式</string>
     <string name="settings_post_reply_style_flat">通栏</string>
     <string name="settings_post_reply_style_cards">轻卡片</string>
     <string name="settings_post_reply_style_original">原版</string>
+    <!-- Default right-aligned reply actions keep the lower-left scroll corridor clear of one-way upvotes. -->
+    <string name="settings_reply_actions_spread">回复操作栏两端铺开</string>
+    <string name="settings_reply_actions_spread_hint">关闭时点赞与操作按钮统一靠右，减少左手滑动误触</string>
+    <string name="settings_hide_user_signatures">隐藏用户签名</string>
+    <string name="settings_hide_user_signatures_hint">隐藏主帖和回复下方的签名</string>
     <string name="settings_show_author_account_info">显示作者注册天数</string>
     <string name="settings_show_author_account_info_hint">在主帖和回复中显示作者等级与注册天数</string>
+    <string name="settings_account_badge_style">等级徽章颜色</string>
+    <string name="settings_account_badge_style_hint">鲜艳为渐变底色，自然为浅底彩字</string>
+    <string name="settings_account_badge_style_vivid">鲜艳</string>
+    <string name="settings_account_badge_style_natural">自然</string>
     <string name="sign_in_diagnostics">查看登录诊断</string>
     <string name="sign_in_diagnostics_privacy">仅保存在当前登录页，不会自动上传。不包含账号、密码、验证码或 Cookie；复制后可发给开发者排查。</string>
     <string name="sign_in_use_email">邮箱验证码登录</string>
@@ -2050,16 +2359,24 @@
     <string name="mail_title">NodeSeek 邮箱</string>
     <string name="mail_entry_hint">收件箱、切换邮箱与阅读邮件</string>
     <string name="mail_connect_title">把邮箱带到这里</string>
-    <string name="mail_connect_hint">在邮箱官网使用 NodeSeek 一键登录，创建 API Key 后粘贴到下方。只需连接一次，就能在这里收信。</string>
-    <string name="mail_scopes_hint">密钥需要 mailbox:read、mail:read 和 mail:manage 权限，用于列出邮箱、阅读邮件和更新已读状态。</string>
+    <string name="mail_connect_hint">1. 点击下方前往官网开发者页（未登录先用 NodeSeek 登录）\n2. 新建 sk_live_ 开头的 API Key 并按需勾选权限\n3. 复制完整密钥粘贴到下方即可连接</string>
+    <string name="mail_scopes_hint">必选基础收信：mailbox:read、mail:read、mail:manage；发件必选：mail:send；按需扩展：attachment:read（附件）、folder:read（自定义文件夹）、tag:read / tag:write（标签）、mailbox:write（创建别名）。</string>
     <string name="mail_create_key">前往官网创建密钥</string>
     <string name="mail_api_key">API Key</string>
     <string name="mail_authorize_website">网页授权（备用）</string>
+    <string name="mail_authorize_website_hint">一键授权受限或需额外验证时使用 · 仅收件与阅读</string>
     <string name="mail_error_forum_sign_in">NodeSeek 登录态无法完成授权，请先登录论坛，或使用网页授权。</string>
     <string name="mail_error_web_authorization">官网需要额外验证或授权流程已变更，请使用网页授权。</string>
     <string name="mail_authorize">使用 NodeSeek 授权</string>
-    <string name="mail_authorize_hint">使用已有 NodeSeek 登录态授权，无需手动创建或复制密钥。若 NodeSeek 要求安全验证，可在应用内完成后自动重试。</string>
+    <string name="mail_authorize_hint">使用已有 NodeSeek 登录态快速连接，仅支持收件、阅读与验证码提取，无需创建密钥。发件、别名、标签与自定义文件夹需改用下方 API Key 连接。若触发安全验证，可在应用内完成后自动重试。</string>
     <string name="mail_use_key">使用 API Key 连接</string>
+    <string name="mail_use_key_hint">解锁发件、标签、别名与更快的新邮件检查</string>
+    <string name="mail_use_key_badge">支持发件</string>
+    <string name="mail_api_key_guide_title">3 步获取并连接 API Key</string>
+    <string name="mail_scopes_required_label">必选 · 基础收信</string>
+    <string name="mail_scopes_send_label">发件必选</string>
+    <string name="mail_scopes_optional_label">按需 · 扩展管理</string>
+    <string name="mail_scopes_optional_detail">attachment:read（附件）、folder:read（自定义文件夹）、tag:read / tag:write（标签）、mailbox:write（创建别名）</string>
     <string name="mail_replace_key">更换 API Key</string>
     <string name="mail_connected_api_key">已通过 API Key 连接</string>
     <string name="mail_connected_web_session">已通过网页登录态连接</string>
@@ -2075,7 +2392,7 @@
     <string name="mail_connect">连接邮箱</string>
     <string name="mail_connecting">正在验证…</string>
     <string name="mail_disconnect">断开连接</string>
-    <string name="mail_disconnect_hint">移除此设备保存的邮箱密钥并清空当前邮件。官网的邮箱和邮件会保留。</string>
+    <string name="mail_disconnect_hint">移除此设备保存的邮箱密钥并清空当前邮件和本机草稿。官网的邮箱和邮件会保留。</string>
     <string name="mail_inbox">收件箱</string>
     <string name="mail_choose_mailbox">选择邮箱</string>
     <string name="mail_no_mailboxes">账号下还没有邮箱，可前往官网创建。</string>
@@ -2095,20 +2412,22 @@
     <string name="mail_from">发件人：%1$s &lt;%2$s&gt;</string>
     <string name="mail_to">收件人：%1$s</string>
     <string name="mail_no_body">这封邮件没有可显示的正文。</string>
-    <string name="mail_plain_text_hint">以纯文本阅读，不加载远程图片。长按可选择和复制正文。</string>
+    <string name="mail_remote_images_load">加载远程图片</string>
+    <string name="mail_remote_images_loading">正在加载图片…</string>
+    <string name="mail_remote_images_failed">有图片未能加载，可以再试一次。</string>
     <string name="mail_attachment_hint">这封邮件有附件，请在官网查看或下载。</string>
     <string name="mail_open_website">在官网打开邮箱</string>
     <string name="mail_pane_empty">选择一封邮件开始阅读</string>
     <string name="mail_error_key">请输入完整的 sk_live_ 开头的 API Key。</string>
     <string name="mail_error_unauthorized">邮箱连接已失效，请重新授权或使用有效的 API Key 连接。</string>
-    <string name="mail_error_permission">密钥权限不足，请在官网检查 mailbox:read、mail:read 和 mail:manage 权限。</string>
+    <string name="mail_error_permission">邮箱权限不足，请在官网检查当前操作所需的权限。</string>
     <string name="mail_error_missing">这封邮件已不存在，或不属于当前邮箱。</string>
     <string name="mail_error_rate">请求过于频繁，请稍后再试。</string>
     <string name="mail_error_storage">无法安全保存或读取邮箱凭据，请稍后重试。</string>
     <string name="mail_error_service">邮箱服务暂时无法响应，请稍后重试。</string>
     <string name="mail_error_network">连接邮箱失败，请检查网络后重试。</string>
     <string name="mail_mode_api_key">API Key 已连接</string>
-    <string name="mail_mode_web_session">网页登录态已连接</string>
+    <string name="mail_mode_web_session">网页登录态已连接（仅收件）</string>
     <string name="mail_switch_web_session">切换为网页登录态</string>
     <string name="mail_verification_code">检测到验证码</string>
     <string name="mail_copy_code">复制验证码</string>
@@ -2116,4 +2435,264 @@
     <string name="mail_open_inbox">查看邮箱</string>
     <string name="mail_poll_api_hint">前台约每 30 秒检查；邮箱页约每 15 秒</string>
     <string name="mail_poll_web_hint">前台约每 60 秒检查新邮件</string>
+    <string name="mail_all_mailboxes">全部邮箱</string>
+    <string name="mail_filter_all">全部</string>
+    <string name="mail_manage">邮箱管理</string>
+    <string name="mail_read_status">已读</string>
+    <string name="mail_unread_status">未读</string>
+    <!-- 手机窄屏底部导航栏形态：悬浮胶囊或原版贴底。 -->
+    <string name="settings_bottom_bar_style">底部栏样式</string>
+    <string name="settings_bottom_bar_style_floating">悬浮</string>
+    <string name="settings_bottom_bar_style_standard">原版</string>
+    <string name="settings_bottom_bar_position">底部栏位置</string>
+    <string name="settings_bottom_bar_position_low">低</string>
+    <string name="settings_bottom_bar_position_medium">中</string>
+    <string name="settings_bottom_bar_position_high">高</string>
+    <string name="settings_frosted_glass">毛玻璃质感</string>
+    <string name="settings_frosted_glass_hint">悬浮胶囊底栏与顶栏半透明高光；帖子卡片保持纯色以确保阅读对比度</string>
+
+    <!-- 楼主置顶评论：网站单次收取 5 个鸡腿，与免费投喂额度无关。 -->
+    <string name="post_pin_action">置顶评论</string>
+    <string name="post_pin_body">将消耗 5 个鸡腿，把这条评论置顶到帖子第一页。</string>
+    <string name="post_pin_confirm">置顶（5 鸡腿）</string>
+    <string name="post_pin_success">已置顶评论</string>
+    <string name="post_unpin_action">取消置顶</string>
+    <string name="post_unpin_body">这条评论将恢复按楼层排序。</string>
+    <string name="post_unpin_success">已取消置顶</string>
+    <!-- 平台能力提示；iOS 的后台消息轮询与应用内安装器尚未接入 -->
+    <string name="notify_background_unavailable_title">后台消息提醒暂未接入</string>
+    <string name="notify_rules_local_only">规则只保存在本机。此版本不会在后台发送关键词或跟帖提醒。</string>
+    <string name="notify_background_unavailable_body">此版本暂不支持互动、私信、邮箱、关键词和追踪帖的后台提醒。站内消息仍可在应用内查看。</string>
+    <string name="notify_lottery_hint">管理开奖提醒和结果通知</string>
+    <string name="settings_notify_summary_unavailable">查看当前支持的提醒</string>
+    <string name="about_open_releases">查看版本与下载</string>
+    <string name="about_ios_update_hint">下载新版 IPA 后，请使用原有的签名工具安装。</string>
+    <string name="notify_saved_alerts_section">已保存的提醒规则</string>
+    <string name="mail_address_copied">已复制邮箱地址</string>
+    <string name="mail_copy_address">复制邮箱地址</string>
+    <string name="mail_change_failed">操作未完成。%1$s</string>
+    <string name="mail_no_matches">没有匹配的邮件</string>
+    <string name="mail_star">添加星标</string>
+    <string name="mail_unstar">取消星标</string>
+    <string name="mail_folder_spam">垃圾邮件</string>
+    <string name="mail_folder_trash">回收站</string>
+    <string name="mail_mark_selected_read">标为已读</string>
+    <string name="mail_move_selected">移动到文件夹</string>
+    <string name="mail_search_hint">搜索邮件</string>
+    <string name="mail_select">多选</string>
+    <string name="mail_select_visible">全选当前结果</string>
+    <string name="mail_selected_count">选中 %1$d 封</string>
+    <string name="mail_attachment_saved">附件已保存</string>
+    <string name="mail_attachment_too_large">附件超过 32 MB，请在官网保存。</string>
+    <string name="mail_attachments">附件</string>
+    <string name="mail_error_input">请求未被接受，请检查输入后重试。</string>
+    <string name="mail_create_alias">创建邮箱别名</string>
+    <string name="mail_address">完整邮箱地址</string>
+    <string name="mail_alias_available">该地址可用</string>
+    <string name="mail_alias_unavailable">该地址不可用</string>
+    <string name="mail_alias_created">已创建 %1$s</string>
+    <string name="mail_check_address">检查可用性</string>
+    <string name="mail_scope_mailbox_write">创建别名需要 mailbox:write 权限。</string>
+    <string name="mail_folder_sent">发件箱</string>
+    <string name="mail_folder_drafts">草稿箱</string>
+    <string name="mail_draft_save">保存草稿</string>
+    <string name="mail_compose_blank">新建空白邮件</string>
+    <string name="mail_drafts_empty">还没有草稿</string>
+    <string name="mail_draft_storage_error">无法读取、保存或删除本机草稿，请重试。</string>
+    <string name="mail_compose">写邮件</string>
+    <string name="mail_compose_connection_expired">邮箱连接已改变，请返回收件箱重新写信。</string>
+    <string name="mail_compose_discard">放弃这封未发送的邮件？</string>
+    <string name="mail_compose_no_sender">当前账号没有可用的发件地址。</string>
+    <string name="mail_sending">正在发送…</string>
+    <string name="mail_sender_choice">发件邮箱 %1$s</string>
+    <string name="mail_recipients">收件人</string>
+    <string name="mail_recipients_cc">抄送</string>
+    <string name="mail_recipients_bcc">密送</string>
+    <string name="mail_recipients_hint">多个地址用逗号分隔</string>
+    <string name="mail_subject">主题</string>
+    <string name="mail_body">正文</string>
+    <string name="mail_send">发送</string>
+    <string name="mail_submitted">邮件已提交，可在发件箱查看状态。</string>
+    <string name="mail_send_uncertain">未收到发送确认，请先查看发件箱再重试。</string>
+    <string name="mail_send_http_rejected">邮件服务拒绝了发送请求（HTTP %1$d）。</string>
+    <string name="mail_delivery_sent">已发送</string>
+    <string name="mail_delivery_draft">草稿</string>
+    <string name="mail_delivery_failed">发送失败</string>
+    <string name="mail_delivery_queued">等待发送</string>
+    <string name="mail_delivery_scheduled">定时发送</string>
+    <string name="mail_scope_attachment_read">查看和下载附件需要 attachment:read 权限。</string>
+    <string name="mail_folders_unavailable">读取自定义文件夹需要 folder:read 权限。</string>
+    <string name="mail_scope_tag_read">查看标签需要 tag:read 权限。</string>
+    <string name="mail_scope_tag_write">创建标签需要 tag:write 权限。</string>
+    <string name="mail_scope_mail_send">发送邮件需要 mail:send 权限。</string>
+    <string name="mail_api_key_required_badge">需 API Key</string>
+    <string name="mail_compose_api_key_locked">写邮件（需 Key）</string>
+    <!-- %1$s 是当前选中的邮箱名或「全部邮箱」，用于网页登录态顶栏提示仅收件模式 -->
+    <string name="mail_web_session_only_subtitle">%1$s · 仅收件</string>
+    <string name="mail_folder_custom">自定义文件夹</string>
+    <string name="mail_lock_reason_compose">网页登录态仅支持收件与阅读。改用 API Key（勾选 mail:send 权限）即可写邮件发信。</string>
+    <string name="mail_lock_reason_sent">网页登录态仅支持收件与阅读。改用 API Key 连接即可查看发件箱并发送邮件。</string>
+    <string name="mail_lock_reason_folders">网页登录态仅支持收件箱、垃圾邮件与回收站。改用 API Key（勾选 folder:read）即可使用自定义文件夹与移动邮件。</string>
+    <string name="mail_lock_reason_tags">网页登录态仅支持收件与阅读。改用 API Key（勾选 tag:read / tag:write）即可筛选和管理标签。</string>
+    <string name="mail_lock_reason_alias">网页登录态仅支持收件与阅读。改用 API Key（勾选 mailbox:write）即可创建新的邮箱别名。</string>
+    <string name="mail_compose_api_key_required">网页登录态仅支持收件与阅读，请返回收件箱在右上角改用 API Key（勾选 mail:send）后再发信。</string>
+    <string name="mail_view_saved_drafts">查看本机旧草稿（%1$d）</string>
+    <string name="mail_compose_web_session_draft_notice">以下为此前保存在本机的草稿，可先选中复制内容。改用 API Key 后，旧凭据下的草稿不会自动迁移。</string>
+    <string name="mail_tags">标签</string>
+    <string name="mail_tag_create">创建标签</string>
+    <string name="mail_tag_name">标签名称</string>
+    <string name="mail_tag_no_filter">所有标签</string>
+    <string name="mail_tag_add">添加 %1$s</string>
+    <string name="mail_tag_remove">移除 %1$s</string>
+    <string name="profile_tile_vps_calculator">剩余价值\n计算器</string>
+    <string name="vps_title">剩余价值计算器</string>
+    <string name="vps_remaining">剩余价值</string>
+    <string name="vps_pick_due">请选择到期日期</string>
+    <string name="vps_expired">已到期</string>
+    <string name="vps_days">%1$d 天</string>
+    <string name="vps_premium">溢价 (CNY)</string>
+    <string name="vps_sale_price">预期总价 (CNY)</string>
+    <string name="vps_copy_text">复制文本</string>
+    <string name="vps_generate">生成图片</string>
+    <string name="vps_save_image">保存图片</string>
+    <string name="vps_price">续费价格</string>
+    <string name="vps_currency">币种</string>
+    <string name="vps_equivalent">≈ %1$s</string>
+    <string name="vps_cycle">付款周期</string>
+    <string name="vps_due_date">到期日期</string>
+    <string name="vps_clear_due">清除到期日期</string>
+    <string name="vps_trade_date">交易日期</string>
+    <string name="vps_rate">外币汇率</string>
+    <string name="vps_updated">更新于 %1$s</string>
+    <string name="vps_cached">缓存汇率 · %1$s</string>
+    <string name="vps_draft_save_failed">草稿暂未保存，修改后会重试</string>
+    <string name="vps_missing_valuation_inputs">请检查续费价格和汇率</string>
+    <!-- Attribution text requested by ExchangeRate-API for its open endpoint. -->
+    <string name="vps_rate_attribution">Rates By Exchange Rate API</string>
+    <string name="vps_rate_failed">汇率获取失败，可手动输入</string>
+    <string name="vps_rate_limited">已达汇率刷新次数上限，可手动输入</string>
+    <string name="vps_monthly">月付</string>
+    <string name="vps_quarterly">季付</string>
+    <string name="vps_semi_annually">半年</string>
+    <string name="vps_annually">年付</string>
+    <string name="vps_biennially">两年</string>
+    <string name="vps_triennially">三年</string>
+    <string name="vps_cny">人民币</string>
+    <string name="vps_usd">美元</string>
+    <string name="vps_eur">欧元</string>
+    <string name="vps_gbp">英镑</string>
+    <string name="vps_jpy">日元</string>
+    <string name="vps_hkd">港元</string>
+    <string name="vps_aud">澳元</string>
+    <string name="vps_sgd">新加坡元</string>
+    <string name="vps_krw">韩元</string>
+    <string name="vps_twd">新台币</string>
+    <string name="vps_cad">加元</string>
+    <string name="vps_estimate_title">VPS 剩余价值估算</string>
+    <string name="vps_table_header">| 项目 | 明细 |</string>
+    <string name="vps_renewal">续费金额</string>
+    <string name="vps_reference_rate">参考汇率</string>
+    <string name="vps_total">交易总价</string>
+    <string name="vps_cny_amount">¥%1$s</string>
+    <string name="vps_foreign_amount">%1$s %2$s</string>
+    <string name="vps_renewal_detail">%1$s / %2$s</string>
+    <string name="vps_expiry_detail">%1$s（交易日 %2$s，剩余 %3$s）</string>
+    <string name="vps_rate_detail">1 %1$s ≈ %2$s CNY</string>
+    <string name="vps_with_note">%1$s（%2$s）</string>
+    <string name="vps_approximate">约 %1$s</string>
+    <string name="vps_above_value">溢价 +%1$s</string>
+    <string name="vps_below_value">折价 -%1$s</string>
+    <string name="vps_at_value">原价</string>
+    <string name="vps_unknown">--</string>
+    <string name="vps_percent">%1$d%</string>
+    <!-- 管理网页卡在站方安全检查时的底部提示。 -->
+    <string name="security_check_stalled">安全检查迟迟没有完成，内置网页可能被站方拦截，可以改用外部浏览器打开。</string>
+    <!-- 站方检查页的标题与正文摘要：不保存 HTML，令牌型的长字符串已替换。 -->
+    <string name="network_check_post_failure_page">错误页原文</string>
+    <!-- 内置网页一直空白、连不上站点时的底部提示。 -->
+    <string name="webview_unreachable">内置网页连不上 NodeSeek，可能是当前网络的 DNS 把站点解析到了错误地址。开着加密 DNS 时，浏览页面会改走 App 的线路，但登录、回复等提交和部分第三方脚本仍走系统网络。可以在系统设置里打开「私人 DNS」、换个网络，或者改用外部浏览器。</string>
+    <!-- 设置 › 加密 DNS：站方安全检查时用隐藏的内置网页代为加载，默认关闭，见 WebAssistSettings。 -->
+    <string name="web_recovery_title">安全检查时用内置网页代为加载</string>
+    <string name="web_recovery_hint">站方开启「正在进行安全检查」时，App 在后台用看不见的内置网页打开页面，由站点自己的脚本完成检查后取回内容。这是站方没有提供的自动化，被识别时可能影响账号或当前网络的访问，请自行决定是否打开。</string>
+    <!-- 代为加载打开后才出现：所有读取请求都先走内置网页。 -->
+    <string name="network_web_compat_title">网页兼容模式</string>
+    <string name="network_web_compat_hint">所有读取都先由内置网页代为加载，不等被拦再切换。比直接请求慢一些；网页加载不了时仍会直接请求。</string>
+    <!-- 帖子失败记录里代为加载走到哪一步。 -->
+    <string name="network_check_post_failure_recovery">代为加载</string>
+    <!-- 有缓存时，站方安全检查导致刷新失败的轻量提示。 -->
+    <string name="security_check_stale_banner">站方安全检查中，当前显示缓存</string>
+    <string name="action_view_latest_in_web">网页查看最新</string>
+    <!-- 设置 › 帖子阅读：客户端基于引用关系构建的两层楼中楼视图。 -->
+    <string name="settings_nested_replies">楼中楼</string>
+    <string name="settings_nested_replies_hint">按引用关系聚合对话，点按引用先原地预览</string>
+    <string name="settings_nested_replies_off">关闭</string>
+    <string name="settings_nested_replies_grouped">归组</string>
+    <string name="settings_nested_replies_inline">无损内嵌</string>
+    <!-- 帖子详情评论区楼中楼：内嵌舱、全链路对话抽屉、原位引用溯源与返回原位胶囊。 -->
+    <string name="post_nested_replies_toggle">楼中楼</string>
+    <string name="post_nested_reply_count">查看全部 %1$d 条对话</string>
+    <string name="post_nested_reply_count_cross_page">查看全部 %1$d 条对话（含跨页）</string>
+    <string name="post_nested_view_conversation">查看对话</string>
+    <string name="post_nested_view_conversation_count">查看 %1$d 条对话</string>
+    <string name="post_nested_grouped_under">已归入 %1$d楼</string>
+    <string name="post_nested_page_badge">第 %1$d 页</string>
+    <string name="post_nested_reply_to_author">▸ %1$s</string>
+    <string name="post_nested_summary_image">[图片]</string>
+    <string name="post_nested_summary_code">[代码块]</string>
+    <string name="post_nested_summary_media">[媒体]</string>
+    <string name="post_nested_summary_vote">[投票]</string>
+    <string name="post_conversation_title">%1$d楼的对话</string>
+    <string name="post_conversation_subtitle">共 %1$d 条回复</string>
+    <string name="post_conversation_subtitle_empty">暂无关联回复</string>
+    <string name="post_conversation_root_label">主楼 · %1$d楼</string>
+    <string name="post_conversation_list_header">全部回复（按楼层顺序）</string>
+    <string name="post_conversation_scan_hint">已汇总已加载页（%1$d/%2$d 页）</string>
+    <string name="post_conversation_scan_action">扫描全帖</string>
+    <string name="post_conversation_scanning">正在扫描全帖（%1$d/%2$d）…</string>
+    <string name="post_conversation_scan_done">已扫描全帖 %1$d 页</string>
+    <string name="post_conversation_reply_placeholder">回复 %1$s #%2$d…</string>
+    <string name="post_conversation_root_loading">正在加载 %1$d楼…</string>
+    <string name="post_conversation_root_missing">未能找到 %1$d楼（可能已被删除）</string>
+    <string name="post_quote_peek_title">引用来源 · %1$d楼（第 %2$d 页）</string>
+    <string name="post_quote_peek_title_op">引用来源 · 主楼</string>
+    <string name="post_quote_peek_loading">正在加载引用楼层…</string>
+    <string name="post_quote_peek_missing">该页未找到 %1$d楼，可能已被删除</string>
+    <string name="post_quote_peek_failed">加载失败，可直接跳楼查看</string>
+    <string name="post_quote_peek_jump">跳转至 %1$d楼</string>
+    <string name="post_quote_peek_jump_op">跳转至主楼</string>
+    <string name="post_return_to_floor">返回 %1$d楼</string>
+    <string name="post_return_to_op">返回主楼</string>
+
+    <string name="liquid_vps_title">VPS 剩余价值估算</string>
+    <string name="liquid_vps_currency">币种</string>
+    <string name="liquid_vps_cycle">续费周期</string>
+    <string name="vps_cycle_month">月</string>
+    <string name="vps_cycle_quarter">季度</string>
+    <string name="vps_cycle_half_year">半年</string>
+    <string name="vps_cycle_year">年</string>
+    <string name="vps_renewal_price">续费金额</string>
+    <string name="vps_expires_on">到期日（YYYY-MM-DD）</string>
+    <string name="vps_ask_price">转让挂牌价</string>
+    <string name="vps_transfer_fee">过户费</string>
+    <string name="vps_broker_percent">中介费比例（%）</string>
+    <string name="vps_fee_payer">费用承担方</string>
+    <string name="vps_fee_payer_buyer">买家</string>
+    <string name="vps_fee_payer_seller">卖家</string>
+    <string name="vps_fee_payer_split">双方平摊</string>
+    <string name="vps_manual_rate">汇率（1 单位外币兑人民币）</string>
+    <string name="vps_clear_manual_rate">恢复自动汇率</string>
+    <string name="vps_rate_fresh">汇率日期：%1$s · 1 单位 = CNY %2$s</string>
+    <string name="vps_rate_stale">离线缓存汇率，日期：%1$s · 1 单位 = CNY %2$s</string>
+    <string name="vps_rate_manual">使用手动汇率</string>
+    <string name="vps_rate_unavailable">汇率不可用；可输入手动汇率，估值仍可按原币种计算</string>
+    <string name="vps_remaining_value">周期剩余价值</string>
+    <string name="vps_remaining_days">剩余 %1$d / %2$d 天</string>
+    <string name="vps_buyer_total">买家预计支付：%1$s</string>
+    <string name="vps_seller_receives">卖家预计实收：%1$s</string>
+    <string name="vps_invalid_input">请检查金额、比例和到期日</string>
+    <string name="vps_insert_markdown">插入估值摘要</string>
+    <string name="vps_markdown_cny">（约 CNY %1$s）</string>
+    <string name="vps_markdown_summary">VPS 周期剩余价值：%1$s %2$s%3$s，剩余 %4$d/%5$d 天。</string>
+    <string name="vps_markdown_deal">挂牌价 %1$s；买家预计支付 %2$s，卖家预计实收 %3$s。</string>
+    <string name="vps_tools_subtitle">剩余价值、汇率及交易费用估算</string>
 </resources>

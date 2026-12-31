@@ -1,6 +1,7 @@
 package io.github.nodyssey.ui.space
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
@@ -28,17 +28,13 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -88,10 +84,11 @@ import io.github.nodyssey.ui.common.rememberTabPagerState
 import io.github.nodyssey.ui.common.sharedThreadAuthor
 import io.github.nodyssey.ui.common.sharedThreadBoard
 import io.github.nodyssey.ui.common.sharedThreadTitle
+import io.github.nodyssey.ui.common.siteTimeLabel
 import io.github.nodyssey.ui.common.spaceOrigin
+import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.postlist.toSiteError
 import io.github.nodyssey.ui.resources.Res
-import io.github.nodyssey.ui.resources.action_back
 import io.github.nodyssey.ui.resources.action_more
 import io.github.nodyssey.ui.resources.action_open_in_browser
 import io.github.nodyssey.ui.resources.action_retry
@@ -101,6 +98,8 @@ import io.github.nodyssey.ui.resources.post_reply_count
 import io.github.nodyssey.ui.resources.post_view_count
 import io.github.nodyssey.ui.resources.profile_edit
 import io.github.nodyssey.ui.resources.space_comment_in
+import io.github.nodyssey.ui.resources.space_copy_name
+import io.github.nodyssey.ui.resources.space_copy_uid
 import io.github.nodyssey.ui.resources.space_empty_collections
 import io.github.nodyssey.ui.resources.space_empty_comments
 import io.github.nodyssey.ui.resources.space_empty_topics
@@ -110,6 +109,7 @@ import io.github.nodyssey.ui.resources.space_end_topics
 import io.github.nodyssey.ui.resources.space_follow
 import io.github.nodyssey.ui.resources.space_following
 import io.github.nodyssey.ui.resources.space_message
+import io.github.nodyssey.ui.resources.space_name_copied
 import io.github.nodyssey.ui.resources.space_readme
 import io.github.nodyssey.ui.resources.space_readme_collapse
 import io.github.nodyssey.ui.resources.space_readme_empty
@@ -123,22 +123,29 @@ import io.github.nodyssey.ui.resources.space_tab_comments
 import io.github.nodyssey.ui.resources.space_tab_general
 import io.github.nodyssey.ui.resources.space_tab_topics
 import io.github.nodyssey.ui.resources.space_uid
+import io.github.nodyssey.ui.resources.space_uid_copied
 import io.github.nodyssey.ui.resources.user_note_action
 import io.github.nodyssey.ui.richtext.PostRichContent
 import io.github.plaza.core.richtext.collapseMarkdown
 import io.github.plaza.core.richtext.parseMarkdown
+import io.github.plaza.designsys.component.AdaptiveTopBar
+import io.github.plaza.designsys.component.GlassAction
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerCardGap
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
 import io.github.plaza.designsys.component.MetaStat
 import io.github.plaza.designsys.component.PillTabRow
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
+import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.component.PlazaSpinner
-import io.github.plaza.designsys.component.ReadableTopBar
 import io.github.plaza.designsys.component.TabLabel
 import io.github.plaza.designsys.component.TonalTag
+import io.github.plaza.designsys.component.TopBarAction
 import io.github.plaza.designsys.component.UserAvatar
+import io.github.plaza.designsys.component.rememberClipboardCopy
+import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Sizes
@@ -222,6 +229,7 @@ fun UserSpaceScreen(
     onLinkClick: (String) -> Unit = onOpenBrowser,
 ) {
     val spaceUrl = NodeSeekSite.BASE_URL + NodeSeekSite.spacePath(state.uid)
+    val notes = LocalUserNotes.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     FollowFailureEffect(
@@ -235,50 +243,21 @@ fun UserSpaceScreen(
 
     Scaffold(
         modifier = modifier,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { PlazaSnackbarHost(snackbarHostState) },
         topBar = {
-            ReadableTopBar { barInsets ->
-                TopAppBar(
-                    windowInsets = barInsets,
-                    title = {},
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(Res.string.action_back),
-                            )
-                        }
-                    },
-                    actions = {
-                        if (state.isSelf) {
-                            IconButton(onClick = onEditProfile) {
-                                Icon(
-                                    Icons.Default.Edit,
-                                    contentDescription = stringResource(Res.string.profile_edit),
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        } else if (state.hasProfile) {
-                            // 备注 up here rather than as a third button on the card: beside 关注 and
-                            // 私信 it squeezed all three into wrapping their labels a character a line.
-                            val notes = LocalUserNotes.current
-                            IconButton(onClick = { notes.edit(state.uid, state.name) }) {
-                                Icon(
-                                    PlazaIcons.Badge,
-                                    contentDescription = stringResource(Res.string.user_note_action),
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-                        SpaceOverflowMenu(onOpenBrowser = { onOpenBrowser(spaceUrl) })
-                    },
-                    colors =
-                    TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                        scrolledContainerColor = MaterialTheme.colorScheme.background,
-                    ),
-                )
-            }
+            AdaptiveTopBar(
+                title = "",
+                onBack = onBack,
+                containerColor = MaterialTheme.colorScheme.background,
+                actions = spaceTopBarActions(
+                    isSelf = state.isSelf,
+                    hasProfile = state.hasProfile,
+                    spaceUrl = spaceUrl,
+                    onEditProfile = onEditProfile,
+                    onEditNote = { notes.edit(state.uid, state.name) },
+                    onOpenBrowser = onOpenBrowser,
+                ),
+            )
         },
     ) { padding ->
         if (state.isLoadingProfile && !state.hasProfile) {
@@ -292,6 +271,7 @@ fun UserSpaceScreen(
                 onOpenBrowser = { onOpenBrowser(spaceUrl) },
                 onSignIn = onSignIn,
                 onVerify = { onVerify(spaceUrl) },
+                readablePageUrl = spaceUrl,
                 modifier = Modifier.padding(padding),
             )
             return@Scaffold
@@ -332,7 +312,7 @@ fun UserSpaceScreen(
                 .readableWidth(),
         ) {
             val pagerHeight = maxHeight - with(LocalDensity.current) { tabsHeightPx.toDp() }
-            Column(Modifier.fillMaxSize().verticalScroll(outerScroll)) {
+            Column(Modifier.fillMaxSize().verticalScroll(outerScroll, flingBehavior = rememberReadingFlingBehavior())) {
                 Box(Modifier.padding(start = LayerPageGutter, end = LayerPageGutter, bottom = LayerCardGap)) {
                     SpaceHeader(state = state, onMessage = onMessage, onToggleFollow = onToggleFollow)
                 }
@@ -370,11 +350,73 @@ fun UserSpaceScreen(
 }
 
 @Composable
+internal fun spaceTopBarActions(
+    isSelf: Boolean,
+    hasProfile: Boolean,
+    spaceUrl: String,
+    onEditProfile: () -> Unit,
+    onEditNote: () -> Unit,
+    onOpenBrowser: (String) -> Unit,
+): List<TopBarAction> = buildList {
+    if (isSelf) {
+        add(
+            TopBarAction(
+                glass = GlassAction(
+                    label = stringResource(Res.string.profile_edit),
+                    onClick = onEditProfile,
+                    symbol = "pencil",
+                ),
+                compose = {
+                    IconButton(onClick = onEditProfile) {
+                        PlazaIcon(
+                            Icons.Default.Edit,
+                            contentDescription = stringResource(Res.string.profile_edit),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                },
+            ),
+        )
+    } else if (hasProfile) {
+        add(
+            TopBarAction(
+                glass = GlassAction(
+                    label = stringResource(Res.string.user_note_action),
+                    onClick = onEditNote,
+                    symbol = "person.text.rectangle",
+                ),
+                compose = {
+                    // 备注 up here rather than as a third button on the card: beside 关注 and
+                    // 私信 it squeezed all three into wrapping their labels a character a line.
+                    IconButton(onClick = onEditNote) {
+                        PlazaIcon(
+                            PlazaIcons.Badge,
+                            contentDescription = stringResource(Res.string.user_note_action),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                },
+            ),
+        )
+    }
+    add(
+        TopBarAction(
+            glass = GlassAction(
+                label = stringResource(Res.string.action_open_in_browser),
+                onClick = { onOpenBrowser(spaceUrl) },
+                symbol = "safari",
+            ),
+            compose = { SpaceOverflowMenu(onOpenBrowser = { onOpenBrowser(spaceUrl) }) },
+        ),
+    )
+}
+
+@Composable
 private fun SpaceOverflowMenu(onOpenBrowser: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) {
-            Icon(
+            PlazaIcon(
                 PlazaIcons.OpenInNew,
                 contentDescription = stringResource(Res.string.action_more),
                 modifier = Modifier.size(20.dp),
@@ -434,6 +476,13 @@ private fun SpaceHeader(
     onMessage: () -> Unit,
     onToggleFollow: () -> Unit,
 ) {
+    val copy = rememberClipboardCopy()
+    val copyNameLabel = stringResource(Res.string.space_copy_name)
+    val nameCopied = stringResource(Res.string.space_name_copied)
+    val copyUidLabel = stringResource(Res.string.space_copy_uid)
+    val uidCopied = stringResource(Res.string.space_uid_copied)
+    val copyName = { copy(copyNameLabel, state.name, nameCopied) }
+    val copyUid = { copy(copyUidLabel, state.uid.toString(), uidCopied) }
     LayerCard(
         shape = MaterialTheme.shapes.extraLarge,
         contentPadding = PaddingValues(18.dp),
@@ -451,7 +500,13 @@ private fun SpaceHeader(
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier =
+                        Modifier.weight(1f, fill = false).combinedClickable(
+                            onClickLabel = copyNameLabel,
+                            onClick = copyName,
+                            onLongClickLabel = copyNameLabel,
+                            onLongClick = copyName,
+                        ),
                     )
                     state.level?.let { level ->
                         TonalTag(
@@ -467,6 +522,13 @@ private fun SpaceHeader(
                     text = stringResource(Res.string.space_uid, state.uid),
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TABULAR_FIGURES),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier =
+                    Modifier.combinedClickable(
+                        onClickLabel = copyUidLabel,
+                        onClick = copyUid,
+                        onLongClickLabel = copyUidLabel,
+                        onLongClick = copyUid,
+                    ),
                 )
                 if (state.badges.isNotEmpty()) {
                     RoleBadgeRow(state.badges)
@@ -612,6 +674,7 @@ private fun SpaceTabPage(
     val collectionItems = if (tab == SpaceTab.COLLECTIONS) collections.collectAsLazyPagingItems() else null
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        flingBehavior = rememberReadingFlingBehavior(),
         contentPadding =
         PaddingValues(start = LayerPageGutter, end = LayerPageGutter, top = LayerCardGap, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(LayerCardGap),
@@ -656,6 +719,7 @@ private fun LazyListScope.spaceTabContent(
                 onOpenBrowser = onOpenBrowser,
                 onSignIn = onSignIn,
                 onVerify = onVerify,
+                pageUrl = NodeSeekSite.BASE_URL + NodeSeekSite.spaceTabPath(state.uid, NodeSeekSite.SPACE_TAB_DISCUSSIONS),
                 key = { _, post -> "topic-${post.postId}" },
             ) { post ->
                 SpacePostRow(post = post, origin = spaceOrigin(state.uid), onClick = { onPostClick(post, null) })
@@ -669,6 +733,7 @@ private fun LazyListScope.spaceTabContent(
                 onOpenBrowser = onOpenBrowser,
                 onSignIn = onSignIn,
                 onVerify = onVerify,
+                pageUrl = NodeSeekSite.BASE_URL + NodeSeekSite.spaceTabPath(state.uid, NodeSeekSite.SPACE_TAB_COMMENTS),
                 // The payload's own id when it has one; the position only for the rare row without.
                 key = { index, comment -> "comment-${comment.commentId ?: "at-$index"}" },
             ) { comment ->
@@ -687,6 +752,7 @@ private fun LazyListScope.spaceTabContent(
                 onOpenBrowser = onOpenBrowser,
                 onSignIn = onSignIn,
                 onVerify = onVerify,
+                pageUrl = NodeSeekSite.BASE_URL + NodeSeekSite.spaceTabPath(state.uid, NodeSeekSite.SPACE_TAB_COLLECTIONS),
                 key = { _, post -> "collection-${post.postId}" },
             ) { post ->
                 SpacePostRow(post = post, origin = spaceOrigin(state.uid), onClick = { onPostClick(post, null) })
@@ -723,7 +789,7 @@ private fun ReadmeCard(
             )
             if (foldable) {
                 IconButton(onClick = { readmeExpanded = !readmeExpanded }) {
-                    Icon(
+                    PlazaIcon(
                         if (readmeExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                         contentDescription = toggleLabel,
                     )
@@ -783,6 +849,8 @@ private fun <T : Any> LazyListScope.spaceListTab(
     onOpenBrowser: (String) -> Unit,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
+    /** The tab's own web page, for the security check's way out. */
+    pageUrl: String,
     /** Stable row identity, so a page-1 replace recomposes only the rows that actually changed. */
     key: (index: Int, item: T) -> Any,
     row: @Composable (T) -> Unit,
@@ -797,9 +865,10 @@ private fun <T : Any> LazyListScope.spaceListTab(
                     SiteErrorState(
                         error = refresh.error.toSiteError(),
                         onRetry = { list?.retry() },
-                        onOpenBrowser = { onOpenBrowser(NodeSeekSite.BASE_URL) },
+                        onOpenBrowser = { onOpenBrowser(refresh.error.toSiteError().webViewUrl(pageUrl)) },
                         onSignIn = onSignIn,
-                        onVerify = { onVerify(NodeSeekSite.BASE_URL) },
+                        onVerify = { onVerify(refresh.error.toSiteError().webViewUrl(pageUrl)) },
+                        readablePageUrl = pageUrl,
                         // A whole viewport, not the loading state's share of one: the error card
                         // with its two buttons is taller than 55% of a phone, and cut off at the
                         // item's edge its 重试 was only reachable by scrolling inside the card. At a
@@ -924,7 +993,7 @@ internal fun SpacePostRow(
                 )
             }
             Box(Modifier.weight(1f))
-            post.createdAtText?.let { RowMeta(it) }
+            post.createdAtText?.let { RowMeta(siteTimeLabel(it)) }
         }
     }
 }
@@ -945,7 +1014,7 @@ private fun SpaceCommentRow(
             comment.postTitle?.let {
                 RowMeta(stringResource(Res.string.space_comment_in, it), modifier = Modifier.weight(1f))
             }
-            comment.createdAtText?.let { RowMeta(it) }
+            comment.createdAtText?.let { RowMeta(siteTimeLabel(it)) }
         }
     }
 }

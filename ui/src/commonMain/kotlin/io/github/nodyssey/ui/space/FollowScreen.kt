@@ -6,11 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -29,8 +25,8 @@ import io.github.nodyssey.data.FollowUser
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.TabPager
 import io.github.nodyssey.ui.common.rememberTabPagerState
+import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.resources.Res
-import io.github.nodyssey.ui.resources.action_back
 import io.github.nodyssey.ui.resources.follow_empty_followers_body
 import io.github.nodyssey.ui.resources.follow_empty_followers_title
 import io.github.nodyssey.ui.resources.follow_empty_following_body
@@ -44,16 +40,17 @@ import io.github.nodyssey.ui.resources.follow_tab_following_count
 import io.github.nodyssey.ui.resources.follow_title
 import io.github.nodyssey.ui.resources.space_uid
 import io.github.plaza.core.net.SiteError
+import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
-import io.github.plaza.designsys.component.OneHandTopAppBar
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.StatusView
 import io.github.plaza.designsys.component.TabLabel
 import io.github.plaza.designsys.component.UnderlineTabRow
 import io.github.plaza.designsys.component.UserAvatar
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
+import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.StatusShapes
@@ -67,6 +64,8 @@ fun FollowRoute(
     onBack: () -> Unit,
     onUserClick: (Long) -> Unit,
     onOpenBrowser: (String) -> Unit,
+    /** The verifying web view — a challenge is solved here, a security check is only read. */
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -78,6 +77,7 @@ fun FollowRoute(
         onUserClick = onUserClick,
         onRetry = viewModel::retry,
         onOpenBrowser = onOpenBrowser,
+        onVerify = onVerify,
         onSignIn = onSignIn,
         modifier = modifier,
     )
@@ -92,6 +92,7 @@ fun FollowScreen(
     onUserClick: (Long) -> Unit,
     onRetry: (FollowTab) -> Unit,
     onOpenBrowser: (String) -> Unit,
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -107,17 +108,10 @@ fun FollowScreen(
     Scaffold(
         modifier = modifier.nestedScroll(appBarState.nestedScrollConnection),
         topBar = {
-            OneHandTopAppBar(
+            AdaptiveTopBar(
                 title = stringResource(Res.string.follow_title),
                 state = appBarState,
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(Res.string.action_back),
-                        )
-                    }
-                },
+                onBack = onBack,
             )
         },
     ) { padding ->
@@ -147,6 +141,7 @@ fun FollowScreen(
                     onUserClick = onUserClick,
                     onRetry = onRetry,
                     onOpenBrowser = onOpenBrowser,
+                    onVerify = onVerify,
                     onSignIn = onSignIn,
                 )
             }
@@ -161,32 +156,32 @@ private fun FollowPage(
     onUserClick: (Long) -> Unit,
     onRetry: (FollowTab) -> Unit,
     onOpenBrowser: (String) -> Unit,
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
 ) {
     when {
         // `!loaded` as well: a neighbour dragged into view before its first load is not empty.
         (list.isLoading || !list.loaded) && list.error == null && list.items.isEmpty() -> LoadingState()
 
-        list.error != null && list.items.isEmpty() ->
+        list.error != null && list.items.isEmpty() -> {
+            val followUrl = NodeSeekSite.BASE_URL + NodeSeekSite.fansPath(tab == FollowTab.FOLLOWERS)
             SiteErrorState(
                 error = list.error,
                 onRetry = { onRetry(tab) },
-                // Named rather than reached by [SiteErrorState]'s fallback: the two are the
-                // same closure here, and a challenge arriving at a web view by fallback is how
-                // this stopped being a challenge web view on other screens.
-                onOpenBrowser = {
-                    onOpenBrowser(NodeSeekSite.BASE_URL + NodeSeekSite.fansPath(tab == FollowTab.FOLLOWERS))
-                },
-                onVerify = {
-                    onOpenBrowser(NodeSeekSite.BASE_URL + NodeSeekSite.fansPath(tab == FollowTab.FOLLOWERS))
-                },
+                // Reading and verifying are not the same errand: a security check is read in the
+                // plain reading view, a challenge is solved in the verifying one — the fans page
+                // is this tab's own web page either way.
+                onOpenBrowser = { onOpenBrowser(list.error.webViewUrl(followUrl)) },
+                onVerify = { onVerify(list.error.webViewUrl(followUrl)) },
                 onSignIn = onSignIn,
+                readablePageUrl = followUrl,
             )
+        }
 
         list.items.isEmpty() -> FollowEmptyState(tab)
 
         else ->
-            LazyColumn(Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.fillMaxSize(), flingBehavior = rememberReadingFlingBehavior()) {
                 items(count = list.items.size, key = { list.items[it].uid }) { index ->
                     val user = list.items[index]
                     FollowRow(
@@ -320,6 +315,7 @@ private fun FollowListPreview() {
             onUserClick = {},
             onRetry = {},
             onOpenBrowser = {},
+            onVerify = {},
             onSignIn = {},
         )
     }
@@ -340,6 +336,7 @@ private fun FollowEmptyPreview() {
             onUserClick = {},
             onRetry = {},
             onOpenBrowser = {},
+            onVerify = {},
             onSignIn = {},
         )
     }
@@ -361,6 +358,7 @@ private fun FollowNotWiredPreview() {
             onUserClick = {},
             onRetry = {},
             onOpenBrowser = {},
+            onVerify = {},
             onSignIn = {},
         )
     }

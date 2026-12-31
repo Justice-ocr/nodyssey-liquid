@@ -3,9 +3,11 @@ package io.github.nodyssey.ui.richtext
 import android.content.Context
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -29,14 +31,16 @@ import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.richtext.resetNaturalImageSizes
 import io.github.plaza.designsys.theme.PlazaTheme
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
+import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.IOException
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
  * Rendering tests for post bodies.
@@ -45,10 +49,10 @@ import java.io.IOException
  * link actually goes, and what an image that did not load leaves behind.
  */
 @OptIn(DelicateCoilApi::class)
-@RunWith(RobolectricTestRunner::class)
+@RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w360dp-h800dp")
-class RichContentTest {
+class RichContentTest(private val frostedGlass: Boolean) {
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -71,7 +75,7 @@ class RichContentTest {
     ) {
         imageLoader?.let(SingletonImageLoader::setUnsafe)
         composeRule.setContent {
-            PlazaTheme {
+            PlazaTheme(frostedGlass = frostedGlass) {
                 PostRichContent(nodes = nodes, onLinkClick = onLinkClick, onImageClick = {})
             }
         }
@@ -163,6 +167,31 @@ class RichContentTest {
             .assertIsDisplayed()
     }
 
+    @Test
+    fun `repeated stickers share one image request per URL in a paragraph`() {
+        val repeatedLabel = "repeated sticker"
+        val differentLabel = "other sticker"
+        val repeated = InlineNode.Sticker(url = IMAGE_URL, alt = repeatedLabel)
+        val different = InlineNode.Sticker(url = "https://www.nodeseek.com/static/other.gif", alt = differentLabel)
+        val requests = ConcurrentLinkedQueue<String>()
+        setContent(
+            nodes = listOf(RichNode.Paragraph(List(54) { repeated } + different)),
+            imageLoader = imageLoader { chain ->
+                requests += chain.request.data.toString()
+                SuccessResult(
+                    image = ColorImage(width = 76, height = 55),
+                    request = chain.request,
+                    dataSource = DataSource.MEMORY,
+                )
+            },
+        )
+
+        composeRule.waitUntil { different.url in requests }
+        composeRule.onAllNodesWithContentDescription(repeatedLabel).assertCountEquals(54)
+        composeRule.onNodeWithContentDescription(differentLabel).assertIsDisplayed()
+        assertEquals(listOf(repeated.url, different.url), requests.sorted())
+    }
+
     private fun imageLoader(interceptor: Interceptor): ImageLoader =
         ImageLoader
             .Builder(ApplicationProvider.getApplicationContext<Context>())
@@ -202,6 +231,11 @@ class RichContentTest {
                     throwable = ImagesDeferredException(),
                 )
             }
+    }
+    companion object {
+        @JvmStatic
+        @ParameterizedRobolectricTestRunner.Parameters(name = "glass={0}")
+        fun modes() = listOf(false, true)
     }
 }
 

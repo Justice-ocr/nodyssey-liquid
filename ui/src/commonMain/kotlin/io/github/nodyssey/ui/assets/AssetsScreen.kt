@@ -10,14 +10,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -45,7 +42,6 @@ import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.describedAsLoading
 import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.resources.Res
-import io.github.nodyssey.ui.resources.action_back
 import io.github.nodyssey.ui.resources.assets_board
 import io.github.nodyssey.ui.resources.assets_board_subtitle
 import io.github.nodyssey.ui.resources.assets_chicken
@@ -67,12 +63,13 @@ import io.github.nodyssey.ui.resources.assets_stars
 import io.github.nodyssey.ui.resources.assets_title
 import io.github.nodyssey.ui.resources.credit_level
 import io.github.nodyssey.ui.resources.profile_attendance_title
+import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.GroupedRow
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
-import io.github.plaza.designsys.component.OneHandTopAppBar
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.SectionLabel
@@ -93,6 +90,8 @@ fun AssetsRoute(
     onChickenLedger: () -> Unit,
     onStardust: () -> Unit,
     onOpenBrowser: (String) -> Unit,
+    /** The verifying web view — a challenge is solved here, a security check is only read. */
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -110,6 +109,7 @@ fun AssetsRoute(
         onChickenLedger = onChickenLedger,
         onStardust = onStardust,
         onOpenBrowser = onOpenBrowser,
+        onVerify = onVerify,
         onSignIn = onSignIn,
         modifier = modifier,
     )
@@ -130,6 +130,7 @@ fun AssetsScreen(
     onChickenLedger: () -> Unit,
     onStardust: () -> Unit,
     onOpenBrowser: (String) -> Unit,
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -137,17 +138,10 @@ fun AssetsScreen(
     Scaffold(
         modifier = modifier.nestedScroll(appBarState.nestedScrollConnection),
         topBar = {
-            OneHandTopAppBar(
+            AdaptiveTopBar(
                 title = stringResource(Res.string.assets_title),
                 state = appBarState,
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(Res.string.action_back),
-                        )
-                    }
-                },
+                onBack = onBack,
             )
         },
     ) { padding ->
@@ -159,13 +153,13 @@ fun AssetsScreen(
             SiteErrorState(
                 error = state.error,
                 onRetry = onRetry,
-                // Named rather than left to [SiteErrorState]'s fallback. This screen asks for a
-                // web view in one place only, so the two are the same closure — and a challenge
-                // reaching it by fallback is exactly how other screens ended up handing one to a
-                // plain reading view without anything in the code saying so.
-                onOpenBrowser = { onOpenBrowser(state.error.webViewUrl(NodeSeekSite.BASE_URL)) },
-                onVerify = onOpenBrowser,
+                // Reading and verifying are not the same errand: a security check is read here,
+                // a challenge is solved in the verifying web view — the data comes from
+                // `/api/progress/…`, so the reading page is the progress page itself.
+                onOpenBrowser = { onOpenBrowser(state.error.webViewUrl(NodeSeekSite.BASE_URL + NodeSeekSite.PROGRESS_PATH)) },
+                onVerify = onVerify,
                 onSignIn = onSignIn,
+                readablePageUrl = NodeSeekSite.BASE_URL + NodeSeekSite.PROGRESS_PATH,
                 modifier = Modifier.padding(padding),
             )
             return@Scaffold
@@ -199,7 +193,7 @@ fun AssetsScreen(
                                 style = MaterialTheme.typography.labelLarge,
                                 modifier = Modifier.weight(1f),
                             )
-                            Icon(
+                            PlazaIcon(
                                 Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                 contentDescription = null,
                                 modifier = Modifier.size(20.dp),
@@ -429,7 +423,7 @@ private fun AttendanceState(
                     onClick = onRequestAttendance,
                     contentPadding = ButtonDefaults.SmallContentPadding,
                 ) {
-                    Icon(NodeSeekIcons.ChickenLeg, contentDescription = null, modifier = Modifier.size(18.dp))
+                    PlazaIcon(NodeSeekIcons.ChickenLeg, contentDescription = null, modifier = Modifier.size(18.dp))
                     Text(
                         stringResource(Res.string.profile_attendance_title),
                         modifier = Modifier.padding(start = 6.dp),
@@ -524,6 +518,7 @@ private fun PreviewScreen(state: AssetsUiState) {
         onChickenLedger = {},
         onStardust = {},
         onOpenBrowser = {},
+        onVerify = {},
         onSignIn = {},
     )
 }

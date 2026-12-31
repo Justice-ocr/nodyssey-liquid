@@ -34,9 +34,8 @@ import okio.IOException
 /**
  * The single source of truth for user settings.
  *
- * Everything that reads a setting collects [settings]; nothing keeps its own copy. That rule is the
- * whole point — settings duplicated into a ViewModel field or an `object` cache is how a settings
- * screen and the rest of the app drift apart.
+ * Both [settings] and individual preferences read the same DataStore. Keeping a separate copy in
+ * a ViewModel or an `object` cache lets the settings screen and the rest of the app drift apart.
  *
  * @param devChannelDefault what 接收 dev 版更新 reads as before anyone touches the switch. Wired to
  * "this build is itself a test build" rather than to a constant: a phone running `1.2.9-dev.3` that
@@ -44,11 +43,13 @@ import okio.IOException
  * answer to that stays 已是最新 until `1.3.0` ships — so a tester who never found the switch would
  * sit on a build that has had four successors and be told there is nothing. The switch still wins
  * once it is touched, in both directions, which is what keeps turning it off from being undone here.
+ * @param oneHandModeDefault the platform shell's default before the reader chooses a value.
  */
 class SettingsRepository(
     private val dataStore: DataStore<Preferences>,
     private val devChannelDefault: Boolean = false,
     site: Site = ActiveSite.current,
+    private val oneHandModeDefault: Boolean = true,
 ) : UpdateCheckStore {
     // Capture the site per graph; companion keys would keep the first site's suffix after a switch.
     private val hiddenHomeBoardsKey = stringPreferencesKey("hidden_home_boards${site.storageSuffix}")
@@ -68,14 +69,22 @@ class SettingsRepository(
     /** 表情管理's settings — CDN choice, group order — kept in this same store; see [StickerSettingsStore]. */
     val stickerSettings: StickerSettingsStore = StickerSettingsStore(dataStore)
 
-    val settings: Flow<UserSettings> = dataStore.data
+    private val preferenceData = dataStore.data
         // A corrupt or unreadable store must not take the app down; fall back to defaults.
         .catch { throwable -> if (throwable is IOException) emit(emptyPreferences()) else throw throwable }
+
+    /** Coil checks each request, including cache hits. Avoid decoding themes and search history. */
+    val imagesOnWifiOnly: Flow<Boolean> = preferenceData.map(::readImagesOnWifiOnly)
+
+    val settings: Flow<UserSettings> = preferenceData
         .map { preferences ->
             UserSettings(
                 themeMode = preferences[KEY_THEME_MODE]
                     ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                     ?: ThemeMode.SYSTEM,
+                liquidThemeEnabled = preferences[KEY_LIQUID_THEME] ?: true,
+                liquidSoundEnabled = preferences[KEY_LIQUID_SOUND] ?: false,
+                liquidSoundVolume = (preferences[KEY_LIQUID_VOLUME] ?: 0.25f).let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0.25f },
                 appLanguage = AppLanguage.ofName(preferences[KEY_APP_LANGUAGE]),
                 colorSource = preferences[KEY_COLOR_SOURCE]
                     ?.let(::decodeColorSource)
@@ -96,29 +105,57 @@ class SettingsRepository(
                     ?: ReadMarkStyle.BLOCK,
                 readMarkColor = preferences[KEY_READ_MARK_COLOR],
                 fontScale = preferences[KEY_FONT_SCALE] ?: 1f,
-                oneHandMode = preferences[KEY_ONE_HAND_MODE] ?: true,
+                oneHandMode = preferences[KEY_ONE_HAND_MODE] ?: oneHandModeDefault,
                 einkMode = preferences[KEY_EINK_MODE] ?: false,
+                frostedGlass = preferences[KEY_FROSTED_GLASS] ?: true,
+                bottomBarStyle = preferences[KEY_BOTTOM_BAR_STYLE]
+                    ?.let { runCatching { BottomBarStyle.valueOf(it) }.getOrNull() }
+                    ?: BottomBarStyle.FLOATING,
+                bottomBarPosition = preferences[KEY_BOTTOM_BAR_POSITION]
+                    ?.let { runCatching { BottomBarPosition.valueOf(it) }.getOrNull() }
+                    ?: BottomBarPosition.MEDIUM,
+                sharedElementTransition = preferences[KEY_SHARED_ELEMENT_TRANSITION] ?: true,
                 predictiveBack = preferences[KEY_PREDICTIVE_BACK] ?: true,
                 postReplyStyle = preferences[KEY_POST_REPLY_STYLE]
                     ?.let { runCatching { PostReplyStyle.valueOf(it) }.getOrNull() }
                     ?: PostReplyStyle.CARDS,
+                nestedReplyMode = preferences[KEY_NESTED_REPLY_MODE]
+                    ?.let { runCatching { NestedReplyMode.valueOf(it) }.getOrNull() }
+                    ?: NestedReplyMode.GROUPED,
+                replyActionsSpread = preferences[KEY_REPLY_ACTIONS_SPREAD] ?: false,
+                hideUserSignatures = preferences[KEY_HIDE_USER_SIGNATURES] ?: false,
                 showAuthorAccountInfo = preferences[KEY_SHOW_AUTHOR_ACCOUNT_INFO] ?: true,
+                accountBadgeStyle = preferences[KEY_ACCOUNT_BADGE_STYLE]
+                    ?.let { runCatching { AccountBadgeStyle.valueOf(it) }.getOrNull() },
                 displayRefreshRate = (preferences[KEY_DISPLAY_REFRESH_RATE] ?: 0)
                     .takeIf { it in DISPLAY_REFRESH_RATE_CHOICES } ?: 0,
+                padLayoutMode = preferences[KEY_PAD_LAYOUT_MODE]
+                    ?.let { runCatching { PadLayoutMode.valueOf(it) }.getOrNull() }
+                    ?: PadLayoutMode.SPLIT,
+                displayDensity = preferences[KEY_DISPLAY_DENSITY]
+                    ?.let { runCatching { DisplayDensity.valueOf(it) }.getOrNull() }
+                    ?: DisplayDensity.STANDARD,
+                scrollDamping = preferences[KEY_SCROLL_DAMPING]
+                    ?.let { runCatching { ScrollDamping.valueOf(it) }.getOrNull() }
+                    ?: ScrollDamping.MODERATE,
                 stickerUniformSize = preferences[KEY_STICKER_UNIFORM_SIZE] ?: true,
                 stickerSize = (preferences[KEY_STICKER_SIZE] ?: DEFAULT_STICKER_SIZE_SP)
                     .coerceIn(MIN_STICKER_SIZE_SP, MAX_STICKER_SIZE_SP),
                 showSearchAvatar = preferences[KEY_SEARCH_AVATAR] ?: true,
                 searchAvatarSize = (preferences[KEY_SEARCH_AVATAR_DP] ?: DEFAULT_SEARCH_AVATAR_DP)
                     .coerceIn(MIN_SEARCH_AVATAR_DP, MAX_SEARCH_AVATAR_DP),
-                imagesOnWifiOnly = preferences[KEY_IMAGES_WIFI_ONLY] ?: false,
+                imagesOnWifiOnly = readImagesOnWifiOnly(preferences),
                 reportFormat = preferences[KEY_REPORT_FORMAT]
                     ?.let { runCatching { ReportFormat.valueOf(it) }.getOrNull() }
                     ?: ReportFormat.SOURCE,
+                reportTheme = preferences[KEY_REPORT_THEME]
+                    ?.let { name -> ReportTheme.entries.find { it.name == name } }
+                    ?: ReportTheme.FOLLOW_APP,
                 feedSort = preferences[KEY_FEED_SORT]
                     ?.let { runCatching { FeedSort.valueOf(it) }.getOrNull() }
                     ?: FeedSort.LAST_REPLY,
                 homePageBar = preferences[KEY_HOME_PAGE_BAR] ?: true,
+                showHomePinnedPosts = preferences[KEY_SHOW_HOME_PINNED_POSTS] ?: true,
                 clipboardPostPrompt = preferences[KEY_CLIPBOARD_POST_PROMPT] ?: true,
                 holidayTheme = preferences[KEY_HOLIDAY_THEME] ?: false,
                 searchHistory = decodeSearchHistory(preferences),
@@ -151,6 +188,14 @@ class SettingsRepository(
                 notifyMail = preferences[KEY_NOTIFY_MAIL] ?: false,
                 notifyKeywordAlerts = preferences[KEY_NOTIFY_KEYWORD_ALERTS] ?: true,
                 notifyTrackedThreads = preferences[KEY_NOTIFY_TRACKED_THREADS] ?: true,
+                alertCategorySlugs = decodeValues(preferences[KEY_ALERT_CATEGORY_SLUGS])
+                    .map(String::lowercase)
+                    .filter { it.matches(BOARD_SLUG_REGEX) }
+                    .distinct(),
+                alertExcludedWords = decodeValues(preferences[KEY_ALERT_EXCLUDED_WORDS])
+                    .map(String::trim)
+                    .filter(String::isNotEmpty)
+                    .distinct(),
                 readHistoryLimit = readHistoryLimit(preferences),
                 updateCheckOnLaunch = preferences[KEY_UPDATE_CHECK_ON_LAUNCH] ?: true,
                 updateDevChannel = preferences[KEY_UPDATE_DEV_CHANNEL] ?: devChannelDefault,
@@ -179,6 +224,14 @@ class SettingsRepository(
     }
 
     suspend fun setThemeMode(mode: ThemeMode) = edit { it[KEY_THEME_MODE] = mode.name }
+
+    suspend fun setLiquidThemeEnabled(enabled: Boolean) = edit { it[KEY_LIQUID_THEME] = enabled }
+
+    suspend fun setLiquidSoundEnabled(enabled: Boolean) = edit { it[KEY_LIQUID_SOUND] = enabled }
+
+    suspend fun setLiquidSoundVolume(volume: Float) = edit {
+        it[KEY_LIQUID_VOLUME] = if (volume.isFinite()) volume.coerceIn(0f, 1f) else 0.25f
+    }
 
     /**
      * 语言. Stored, and nothing more: applying it is the platform's half — see `ApplyAppLanguage` in
@@ -280,8 +333,24 @@ class SettingsRepository(
     /** 墨水屏模式; see [UserSettings.einkMode] for everything it takes over. */
     suspend fun setEinkMode(enabled: Boolean) = edit { it[KEY_EINK_MODE] = enabled }
 
+    /** 毛玻璃质感; see [UserSettings.frostedGlass]. */
+    suspend fun setFrostedGlass(enabled: Boolean) = edit { it[KEY_FROSTED_GLASS] = enabled }
+
+    suspend fun setBottomBarStyle(style: BottomBarStyle) = edit { it[KEY_BOTTOM_BAR_STYLE] = style.name }
+
+    suspend fun setBottomBarPosition(position: BottomBarPosition) = edit { it[KEY_BOTTOM_BAR_POSITION] = position.name }
+
     suspend fun setDisplayRefreshRate(hertz: Int) =
         edit { it[KEY_DISPLAY_REFRESH_RATE] = hertz.takeIf { rate -> rate in DISPLAY_REFRESH_RATE_CHOICES } ?: 0 }
+
+    /** 平板布局; see [UserSettings.padLayoutMode] for dual-pane vs full-page opening on wide screens. */
+    suspend fun setPadLayoutMode(mode: PadLayoutMode) = edit { it[KEY_PAD_LAYOUT_MODE] = mode.name }
+
+    /** 界面密度; see [UserSettings.displayDensity] for standard vs compact cards and floor spacing. */
+    suspend fun setDisplayDensity(density: DisplayDensity) = edit { it[KEY_DISPLAY_DENSITY] = density.name }
+
+    /** 滚动阻尼; see [UserSettings.scrollDamping]. */
+    suspend fun setScrollDamping(damping: ScrollDamping) = edit { it[KEY_SCROLL_DAMPING] = damping.name }
 
     /**
      * 表情统一缩限. On — the default, and what every build before this one did — every inline sticker
@@ -309,11 +378,15 @@ class SettingsRepository(
 
     suspend fun setReportFormat(format: ReportFormat) = edit { it[KEY_REPORT_FORMAT] = format.name }
 
+    suspend fun setReportTheme(theme: ReportTheme) = edit { it[KEY_REPORT_THEME] = theme.name }
+
     /** 首页排序; see [UserSettings.feedSort] for why it is kept. */
     suspend fun setFeedSort(sort: FeedSort) = edit { it[KEY_FEED_SORT] = sort.name }
 
     /** 首页翻页栏; see [UserSettings.homePageBar] for what it adds. */
     suspend fun setHomePageBar(enabled: Boolean) = edit { it[KEY_HOME_PAGE_BAR] = enabled }
+
+    suspend fun setShowHomePinnedPosts(enabled: Boolean) = edit { it[KEY_SHOW_HOME_PINNED_POSTS] = enabled }
 
     /** 识别剪贴板中的帖子; see [UserSettings.clipboardPostPrompt]. */
     suspend fun setClipboardPostPrompt(enabled: Boolean) = edit { it[KEY_CLIPBOARD_POST_PROMPT] = enabled }
@@ -376,6 +449,14 @@ class SettingsRepository(
 
     suspend fun setNotifyTrackedThreads(enabled: Boolean) = edit { it[KEY_NOTIFY_TRACKED_THREADS] = enabled }
 
+    suspend fun setAlertCategorySlugs(slugs: List<String>) = edit {
+        it[KEY_ALERT_CATEGORY_SLUGS] = encodeValues(slugs.map(String::lowercase).filter { slug -> slug.matches(BOARD_SLUG_REGEX) }, MAX_ALERT_FILTERS)
+    }
+
+    suspend fun setAlertExcludedWords(words: List<String>) = edit {
+        it[KEY_ALERT_EXCLUDED_WORDS] = encodeValues(words.map(String::trim).filter(String::isNotEmpty).map(String::lowercase), MAX_ALERT_FILTERS)
+    }
+
     /**
      * The newest thread id 提醒关键词 has already looked at, or null before its first run. Worker
      * bookkeeping like [notificationSeenCounts], and per site: the two sites number threads apart.
@@ -417,11 +498,24 @@ class SettingsRepository(
         }
     }
 
+    suspend fun setSharedElementTransition(enabled: Boolean) = edit { it[KEY_SHARED_ELEMENT_TRANSITION] = enabled }
+
     suspend fun setPredictiveBack(enabled: Boolean) = edit { it[KEY_PREDICTIVE_BACK] = enabled }
 
     suspend fun setPostReplyStyle(style: PostReplyStyle) = edit { it[KEY_POST_REPLY_STYLE] = style.name }
 
+    /** 楼中楼显示模式; see [UserSettings.nestedReplyMode]. */
+    suspend fun setNestedReplyMode(mode: NestedReplyMode) = edit { it[KEY_NESTED_REPLY_MODE] = mode.name }
+
+    /** 回复操作栏两端铺开; see [UserSettings.replyActionsSpread]. */
+    suspend fun setReplyActionsSpread(spread: Boolean) = edit { it[KEY_REPLY_ACTIONS_SPREAD] = spread }
+
+    suspend fun setHideUserSignatures(enabled: Boolean) = edit { it[KEY_HIDE_USER_SIGNATURES] = enabled }
+
     suspend fun setShowAuthorAccountInfo(enabled: Boolean) = edit { it[KEY_SHOW_AUTHOR_ACCOUNT_INFO] = enabled }
+
+    /** 等级徽章颜色; see [UserSettings.accountBadgeStyle]. */
+    suspend fun setAccountBadgeStyle(style: AccountBadgeStyle) = edit { it[KEY_ACCOUNT_BADGE_STYLE] = style.name }
 
     suspend fun setSearchHistoryLimit(limit: Int) {
         dataStore.edit { preferences ->
@@ -621,11 +715,9 @@ class SettingsRepository(
     override suspend fun setPostponedUpdateVersion(versionName: String) =
         edit { it[KEY_UPDATE_POSTPONED] = versionName }
 
-    /** One snapshot of the store, with the same IOException fallback [settings] has. */
-    private suspend fun preferences(): Preferences =
-        dataStore.data
-            .catch { throwable -> if (throwable is IOException) emit(emptyPreferences()) else throw throwable }
-            .first()
+    private suspend fun preferences(): Preferences = preferenceData.first()
+
+    private fun readImagesOnWifiOnly(preferences: Preferences): Boolean = preferences[KEY_IMAGES_WIFI_ONLY] ?: false
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         dataStore.edit(block)
@@ -683,6 +775,9 @@ class SettingsRepository(
         const val DEFAULT_READ_HISTORY_LIMIT = 300
 
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        private val KEY_LIQUID_THEME = booleanPreferencesKey("liquid_theme_enabled")
+        private val KEY_LIQUID_SOUND = booleanPreferencesKey("liquid_sound_enabled")
+        private val KEY_LIQUID_VOLUME = floatPreferencesKey("liquid_sound_volume")
         private val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")
 
         /** Read only to migrate a store written before 配色来源 existed; nothing writes it now. */
@@ -725,10 +820,21 @@ class SettingsRepository(
         private val KEY_FONT_SCALE = floatPreferencesKey("font_scale")
         private val KEY_ONE_HAND_MODE = booleanPreferencesKey("one_hand_mode")
         private val KEY_EINK_MODE = booleanPreferencesKey("eink_mode")
+        private val KEY_FROSTED_GLASS = booleanPreferencesKey("frosted_glass")
+        private val KEY_BOTTOM_BAR_STYLE = stringPreferencesKey("bottom_bar_style")
+        private val KEY_BOTTOM_BAR_POSITION = stringPreferencesKey("bottom_bar_position")
+        private val KEY_SHARED_ELEMENT_TRANSITION = booleanPreferencesKey("shared_element_transition")
         private val KEY_PREDICTIVE_BACK = booleanPreferencesKey("predictive_back")
         private val KEY_POST_REPLY_STYLE = stringPreferencesKey("post_reply_style")
+        private val KEY_NESTED_REPLY_MODE = stringPreferencesKey("nested_reply_mode")
+        private val KEY_REPLY_ACTIONS_SPREAD = booleanPreferencesKey("reply_actions_spread")
+        private val KEY_HIDE_USER_SIGNATURES = booleanPreferencesKey("hide_user_signatures")
         private val KEY_SHOW_AUTHOR_ACCOUNT_INFO = booleanPreferencesKey("show_author_account_info")
+        private val KEY_ACCOUNT_BADGE_STYLE = stringPreferencesKey("account_badge_style")
         private val KEY_DISPLAY_REFRESH_RATE = intPreferencesKey("display_refresh_rate")
+        private val KEY_PAD_LAYOUT_MODE = stringPreferencesKey("pad_layout_mode")
+        private val KEY_DISPLAY_DENSITY = stringPreferencesKey("display_density")
+        private val KEY_SCROLL_DAMPING = stringPreferencesKey("scroll_damping")
 
         /** Zero releases the window's refresh-rate preference to the OS. */
         val DISPLAY_REFRESH_RATE_CHOICES = listOf(0, 60, 90, 120, 144, 165)
@@ -739,6 +845,7 @@ class SettingsRepository(
         private val KEY_SEARCH_AVATAR_DP = intPreferencesKey("search_avatar_dp")
         private val KEY_IMAGES_WIFI_ONLY = booleanPreferencesKey("images_on_wifi_only")
         private val KEY_REPORT_FORMAT = stringPreferencesKey("report_format")
+        private val KEY_REPORT_THEME = stringPreferencesKey("report_theme")
         private val KEY_RECENT_SEARCHES = stringPreferencesKey("recent_searches")
         private val KEY_SEARCH_HISTORY = stringPreferencesKey("search_history_v3")
         private val KEY_RECENT_BOARDS = stringPreferencesKey("recent_boards")
@@ -761,6 +868,7 @@ class SettingsRepository(
         private val KEY_MESSAGE_TOOLBAR = stringPreferencesKey("message_toolbar_actions")
         private val KEY_FEED_SORT = stringPreferencesKey("feed_sort")
         private val KEY_HOME_PAGE_BAR = booleanPreferencesKey("home_page_bar")
+        private val KEY_SHOW_HOME_PINNED_POSTS = booleanPreferencesKey("show_home_pinned_posts")
         private val KEY_CLIPBOARD_POST_PROMPT = booleanPreferencesKey("clipboard_post_prompt")
         private val KEY_LAST_CLIPBOARD_POST_LINK = stringPreferencesKey("last_clipboard_post_link")
         private val KEY_ONBOARDING_SEEN = booleanPreferencesKey("onboarding_seen")
@@ -779,6 +887,8 @@ class SettingsRepository(
         private val KEY_NOTIFY_MAIL = booleanPreferencesKey("notify_mail")
         private val KEY_NOTIFY_KEYWORD_ALERTS = booleanPreferencesKey("notify_keyword_alerts")
         private val KEY_NOTIFY_TRACKED_THREADS = booleanPreferencesKey("notify_tracked_threads")
+        private val KEY_ALERT_CATEGORY_SLUGS = stringPreferencesKey("alert_category_slugs")
+        private val KEY_ALERT_EXCLUDED_WORDS = stringPreferencesKey("alert_excluded_words")
         private val KEY_SEEN_REPLIES = intPreferencesKey("notification_seen_replies")
         private val KEY_SEEN_MENTIONS = intPreferencesKey("notification_seen_mentions")
         private val KEY_SEEN_MESSAGES = intPreferencesKey("notification_seen_messages")
@@ -815,6 +925,8 @@ class SettingsRepository(
 
         /** Comfortably above `EditorAction.entries.size`; a stored strip can never need more. */
         private const val MAX_TOOLBAR_ACTIONS = 32
+        private const val MAX_ALERT_FILTERS = 64
+        private val BOARD_SLUG_REGEX = Regex("[a-z0-9_-]{1,40}")
 
         /**
          * How many threads 浏览历史 keeps, which is also how many reading places are kept.
@@ -873,6 +985,9 @@ enum class ComposerSurface { POST, REPLY, MESSAGE }
 
 data class UserSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val liquidThemeEnabled: Boolean = true,
+    val liquidSoundEnabled: Boolean = false,
+    val liquidSoundVolume: Float = 0.25f,
     /**
      * 语言 — which translation the interface is drawn in, or [AppLanguage.SYSTEM] for the device's
      * own.
@@ -924,7 +1039,7 @@ data class UserSettings(
      * 单手模式 — whether a second-level screen opens with its title dropped into a band of blank
      * within the thumb's reach, which the reader then drags to whatever height suits them.
      *
-     * On by default, which is what every build since that bar landed has done. Off turns all of them
+     * On by default on Android; the iOS shell defaults to off. Off turns all of them
      * back into ordinary pinned toolbars: nothing is hidden and nothing moves, the top of the screen
      * simply goes back to being content. It is one answer for the whole app rather than one per
      * screen, because it is a fact about the hand and not about the page — see `LocalOneHandMode`.
@@ -946,13 +1061,61 @@ data class UserSettings(
      * screen — which is why paper books are not black.
      */
     val einkMode: Boolean = false,
+    /**
+     * 毛玻璃质感 — whether navigation bars and floating chrome controls wear a translucent
+     * liquid-glass gradient, floating pill geometry, and a directional 1dp specular rim. Reading
+     * cards and post floors stay solid so reading contrast is unchanged.
+     */
+    val frostedGlass: Boolean = true,
+    val bottomBarStyle: BottomBarStyle = BottomBarStyle.FLOATING,
+    val bottomBarPosition: BottomBarPosition = BottomBarPosition.MEDIUM,
+    val sharedElementTransition: Boolean = true,
     val predictiveBack: Boolean = true,
     /** Reply presentation only; switching never changes floor keys, ordering or pagination. */
     val postReplyStyle: PostReplyStyle = PostReplyStyle.CARDS,
+    /**
+     * How replies referencing another floor are grouped in the thread view — see [NestedReplyMode].
+     */
+    val nestedReplyMode: NestedReplyMode = NestedReplyMode.GROUPED,
+    /**
+     * 回复操作栏两端铺开 — whether reply floor actions place reactions at the leading edge and
+     * reply/more at the trailing edge instead of right-aligning every action like the opening post.
+     *
+     * Off by default so the lower-left thumb scrolling corridor stays clear of the one-way upvote button.
+     */
+    val replyActionsSpread: Boolean = false,
+    /** Hide signatures on opening posts and replies without removing them from offline copies. */
+    val hideUserSignatures: Boolean = false,
     /** Enrich thread authors with cached public account facts only while this is enabled. */
     val showAuthorAccountInfo: Boolean = true,
+    /**
+     * 等级徽章颜色, or null where the reader has never chosen: the badge then keeps the look it had
+     * when 毛玻璃质感 decided it — natural with the glass in force, vivid without — so nobody's
+     * threads change colour on the update that made it a setting of its own.
+     */
+    val accountBadgeStyle: AccountBadgeStyle? = null,
     /** Android window preference; zero follows the system and e-ink always releases the vote. */
     val displayRefreshRate: Int = 0,
+    /**
+     * 平板布局 — whether tapping a thread, notification or message on a wide tablet screen opens
+     * side by side ([PadLayoutMode.SPLIT]) or full-window ([PadLayoutMode.SINGLE]).
+     *
+     * Exposed only on tablets/iPads; phones never enter a two-pane scene regardless of this value.
+     */
+    val padLayoutMode: PadLayoutMode = PadLayoutMode.SPLIT,
+    /**
+     * 界面密度 — shared layout density across the feed, 推荐阅读 and thread floors.
+     *
+     * [DisplayDensity.STANDARD] keeps the default three-line feed cards and airy thread floors;
+     * [DisplayDensity.COMPACT] tightens feed rows into two-line light cards with full-width titles
+     * and trims vertical chrome around thread floors while leaving prose typography untouched.
+     */
+    val displayDensity: DisplayDensity = DisplayDensity.STANDARD,
+    /**
+     * 滚动阻尼 — how hard a reading list's fling decelerates on Android, where Compose's own glide
+     * misses the damping the ROM gives the system's lists. iOS keeps UIKit's and does not offer it.
+     */
+    val scrollDamping: ScrollDamping = ScrollDamping.MODERATE,
     /**
      * 表情统一缩限. True — the default — draws every inline sticker in the same [stickerSize] square,
      * which at its smallest is the 20sp box that keeps a sticker inside a line of body text. False
@@ -974,6 +1137,7 @@ data class UserSettings(
     val imagesOnWifiOnly: Boolean = false,
     /** How a NodeQuality-style benchmark report is drawn in a post; see [ReportFormat]. */
     val reportFormat: ReportFormat = ReportFormat.SOURCE,
+    val reportTheme: ReportTheme = ReportTheme.FOLLOW_APP,
     /**
      * 首页 › 排序 — 新评论 or 新帖子, kept across launches.
      *
@@ -996,6 +1160,8 @@ data class UserSettings(
      * only adds a way to arrive somewhere, which is the same pairing the comment thread uses.
      */
     val homePageBar: Boolean = true,
+    /** Whether the home feeds, including their board tabs, show pinned threads. Search is unaffected. */
+    val showHomePinnedPosts: Boolean = true,
     /**
      * 识别剪贴板中的帖子 (Android): on coming back to the app, offer to open a thread whose link is
      * on the clipboard. On by default — the prompt is a snackbar that asks once per link and goes
@@ -1050,6 +1216,10 @@ data class UserSettings(
     val notifyKeywordAlerts: Boolean = true,
     /** 追踪新回复: new replies on a thread the reader chose to follow. */
     val notifyTrackedThreads: Boolean = true,
+    /** Optional category slugs for Pulse Radar; empty means all boards. */
+    val alertCategorySlugs: List<String> = emptyList(),
+    /** Titles containing any excluded word are ignored by Pulse Radar. */
+    val alertExcludedWords: List<String> = emptyList(),
     /** 浏览历史保留条数; [SettingsRepository.READ_HISTORY_UNLIMITED] for 无上限. */
     val readHistoryLimit: Int = SettingsRepository.DEFAULT_READ_HISTORY_LIMIT,
     /**
@@ -1090,7 +1260,15 @@ data class UserSettings(
      * 通知 is where the blank is most often taken for a layout bug, so it is where the note sits.
      */
     val oneHandTipDismissed: Boolean = false,
-)
+) {
+    /**
+     * Whether 毛玻璃质感 is active for the chosen bottom-bar style. Switching to the classic docked
+     * bar disables glass across the app without overwriting the stored [frostedGlass] preference,
+     * so returning to [BottomBarStyle.FLOATING] restores it automatically.
+     */
+    val effectiveFrostedGlass: Boolean
+        get() = frostedGlass && bottomBarStyle == BottomBarStyle.FLOATING
+}
 
 /**
  * How 设置 · 主题 decides light or dark. [SYSTEM] is the default, and the only automatic one: the
@@ -1098,6 +1276,33 @@ data class UserSettings(
  * reads as [SYSTEM] again, which is what that setting was asking for anyway.
  */
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
+enum class BottomBarStyle { FLOATING, STANDARD }
+
+enum class BottomBarPosition { LOW, MEDIUM, HIGH }
+
+/**
+ * How list-detail destinations open on a wide tablet/iPad screen.
+ *
+ * Stored by name on disk, so a constant may be added but never renamed. [SPLIT] stays the default
+ * (side-by-side list and detail), and [SINGLE] pushes every destination full-window instead.
+ */
+enum class PadLayoutMode { SPLIT, SINGLE }
+
+/**
+ * Overall layout density for feed cards and thread floors.
+ *
+ * Stored by name on disk, so a constant may be added but never renamed. [STANDARD] stays the
+ * default; [COMPACT] switches feed rows to two-line light cards and tightens floor spacing inside
+ * threads without altering body text size or line height.
+ */
+enum class DisplayDensity { STANDARD, COMPACT }
+
+/**
+ * 滚动阻尼's levels. Stored by name on disk, so a constant may be added but never renamed.
+ * [STANDARD] is Compose's own fling; [MODERATE] is the default.
+ */
+enum class ScrollDamping { STANDARD, MODERATE, STRONG }
 
 /**
  * How a thread's replies are drawn — see `PostDetailScreen`.
@@ -1107,6 +1312,22 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
  * avatar beside the whole reply. [CARDS] stays the default.
  */
 enum class PostReplyStyle { FLAT, CARDS, ORIGINAL }
+
+/**
+ * How replies quoting an earlier floor are organised in the thread view.
+ *
+ * Stored by name on disk, so constants may be added but never renamed. [GROUPED] embeds replies
+ * under their root floor and hides the duplicate top-level rows in the loaded window; [INLINE]
+ * embeds the same preview pod while keeping every floor in its original linear position; [OFF]
+ * restores the site's flat numbered floor stream.
+ */
+enum class NestedReplyMode { OFF, GROUPED, INLINE }
+
+/**
+ * How the author's 等级 badge is coloured: [VIVID] fills it with its rank's gradient, [NATURAL]
+ * leaves a faint tint behind and colours only the rank.
+ */
+enum class AccountBadgeStyle { VIVID, NATURAL }
 
 /**
  * Where the seed comes from: one of the six presets, the system wallpaper (API 31+), or a colour the
@@ -1173,6 +1394,9 @@ data class SavedTheme(
  * rather than tapping through to the original on every report.
  */
 enum class ReportFormat { ADAPTED, SOURCE }
+
+/** Stored by name in DataStore. Renaming an entry requires migrating the saved preference. */
+enum class ReportTheme { FOLLOW_APP, LIGHT, DARK }
 
 /**
  * The stored field stays a list even though the domain now holds one board.

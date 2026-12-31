@@ -3,6 +3,7 @@ package io.github.nodyssey.di
 import io.github.nodyssey.data.AppCacheStore
 import io.github.nodyssey.data.AssetsRepository
 import io.github.nodyssey.data.AwardRepository
+import io.github.nodyssey.data.BookmarksSync
 import io.github.nodyssey.data.CategoryRepository
 import io.github.nodyssey.data.CollectedPostMetaStore
 import io.github.nodyssey.data.CommunityRepository
@@ -26,6 +27,7 @@ import io.github.nodyssey.data.UserSpaceRepository
 import io.github.nodyssey.data.VoteRepository
 import io.github.nodyssey.data.account.AccountSettingsRepository
 import io.github.nodyssey.data.attendance.AutomaticAttendance
+import io.github.nodyssey.data.calculator.VpsCalculatorRepository
 import io.github.nodyssey.data.composer.CommentComposerRepository
 import io.github.nodyssey.data.composer.ImageUploader
 import io.github.nodyssey.data.composer.PostComposerRepository
@@ -35,6 +37,7 @@ import io.github.nodyssey.data.dns.DohSupport
 import io.github.nodyssey.data.imagehost.ImageHostRepository
 import io.github.nodyssey.data.lottery.LotteryRepository
 import io.github.nodyssey.data.mail.MailRepository
+import io.github.nodyssey.data.probe.ProbeRepository
 import io.github.nodyssey.data.proxy.ProxyConnectionTester
 import io.github.nodyssey.data.proxy.ProxySettings
 import io.github.nodyssey.data.session.AccountRepository
@@ -45,6 +48,7 @@ import io.github.nodyssey.data.settings.ReportCompareStore
 import io.github.nodyssey.data.settings.SettingsRepository
 import io.github.nodyssey.data.sticker.StickerLibrary
 import io.github.nodyssey.data.update.AppUpdateRepository
+import io.github.nodyssey.data.valuation.ExchangeRateRepository
 import io.github.plaza.core.AppClock
 import io.github.plaza.core.AppDispatchers
 import io.github.plaza.core.AppVersion
@@ -70,6 +74,9 @@ import io.github.plaza.core.update.ApkInstaller
  */
 interface AppContainer {
     val lotteryRepository: LotteryRepository? get() = null
+    val vpsCalculatorRepository: VpsCalculatorRepository? get() = null
+    val probeRepository: ProbeRepository? get() = null
+    val probeTurnstileEnabled: Boolean get() = false
 
     val mailRepository: MailRepository
     val dispatchers: AppDispatchers
@@ -86,6 +93,7 @@ interface AppContainer {
     val trackedThreadStore: TrackedThreadStore
     val categoryRepository: CategoryRepository
     val settingsRepository: SettingsRepository
+    val exchangeRateRepository: ExchangeRateRepository? get() = null
 
     /** 测评对比's basket — the reports set aside to compare. Lives in [settingsRepository]'s store. */
     val reportCompareStore: ReportCompareStore
@@ -137,6 +145,7 @@ interface AppContainer {
      * repository. See [CollectedPostMetaStore] for why the app has to remember any of this.
      */
     val collectedPostMetaStore: CollectedPostMetaStore
+    val bookmarksSync: BookmarksSync
     val automaticAttendance: AutomaticAttendance? get() = null
     val assetsRepository: AssetsRepository
     val creditRepository: CreditRepository
