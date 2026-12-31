@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "channel": "dev",
+  "versionName": "1.4.3.1",
+  "tag": "v1.4.3.1",
+  "notes": "同步 Nodyssey Air 1.4.3，带来楼中楼、引用定位和阅读改进，保留 Liquid 主题切换、标题雷达与 VPS 交易估值。",
+  "publishedOn": "2026-12-31",
+  "apk": {
+    "name": "nodyssey-v1.4.3.1.apk",
+    "url": "https://github.com/Justice-ocr/nodyssey-liquid/releases/download/v1.4.3.1/nodyssey-v1.4.3.1.apk",
+    "sizeBytes": 13152637,
+    "sha256": "a15384cacc812792b75ad46168005f6a20154f867cd86c492d189755c86fceeb"
+  },
+  "releaseUrl": "https://github.com/Justice-ocr/nodyssey-liquid/releases/tag/v1.4.3.1"
+}
