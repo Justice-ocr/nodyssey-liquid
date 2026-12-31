@@ -22,6 +22,8 @@ concurrency:
 
 jobs:
   sync:
+    # Nodyssey Liquid deploys its update feed with publish-update-feed.yml.
+    if: github.repository == 'weishiair/nodyssey'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -53,6 +53,8 @@ permissions:
 
 jobs:
   release:
+    # Nodyssey Liquid publishes APKs signed with its own release certificate.
+    if: github.repository == 'weishiair/nodyssey'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # Read by the `ios` job below, which builds the same release and needs the same version metadata. It
