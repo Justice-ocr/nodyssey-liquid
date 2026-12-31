@@ -82,6 +82,7 @@ class UserSpaceScreenRenderTest {
             onUserClick = {},
             onRetry = {},
             onOpenBrowser = {},
+            onVerify = {},
             onSignIn = {},
         )
     }
@@ -126,6 +127,7 @@ class UserSpaceScreenRenderTest {
             onLoadMore = {},
             onRetry = {},
             onOpenBrowser = {},
+            webPageUrl = "https://www.nodeseek.com/space/1#/comments",
             onSignIn = {},
             onVerify = {},
         ) { comment: SpaceComment ->
@@ -185,6 +187,9 @@ class UserSpaceScreenRenderTest {
 
     @Test
     fun `my comments in light`() = render("my-comments-light", darkTheme = false) { Comments() }
+
+    @Test
+    fun `my comments in dark`() = render("my-comments-dark", darkTheme = true) { Comments() }
 
     private companion object {
         val OTHER =

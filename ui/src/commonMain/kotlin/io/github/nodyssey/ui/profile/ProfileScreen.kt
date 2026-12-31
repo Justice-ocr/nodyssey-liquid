@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,11 +40,9 @@ import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -63,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -71,6 +69,7 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -81,22 +80,30 @@ import io.github.nodyssey.data.AttendanceMode
 import io.github.nodyssey.ui.common.AttendanceBoardDialog
 import io.github.nodyssey.ui.common.AttendanceModeDialog
 import io.github.nodyssey.ui.common.LevelProgressLine
+import io.github.nodyssey.ui.common.LocalFloatingBottomBarHeight
+import io.github.nodyssey.ui.common.LocalIosPad
+import io.github.nodyssey.ui.common.LocalIosPadLandscape
 import io.github.nodyssey.ui.common.MediumButton
 import io.github.nodyssey.ui.common.SiteErrorSnackbar
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.UpdateDot
+import io.github.nodyssey.ui.common.WideTabMinWidth
+import io.github.nodyssey.ui.common.bottomWithFloatingBar
 import io.github.nodyssey.ui.common.describedAsLoading
 import io.github.nodyssey.ui.common.siteName
+import io.github.nodyssey.ui.common.tabContentMaxWidth
 import io.github.nodyssey.ui.common.withoutBottom
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.accounts_switch
 import io.github.nodyssey.ui.resources.accounts_title
 import io.github.nodyssey.ui.resources.assets_signed_in
 import io.github.nodyssey.ui.resources.assets_signing_in
+import io.github.nodyssey.ui.resources.imagehost_title
 import io.github.nodyssey.ui.resources.lottery_title
 import io.github.nodyssey.ui.resources.lottery_unread_results
 import io.github.nodyssey.ui.resources.mail_title
 import io.github.nodyssey.ui.resources.mail_unread
+import io.github.nodyssey.ui.resources.probe_title
 import io.github.nodyssey.ui.resources.profile_attendance_board
 import io.github.nodyssey.ui.resources.profile_attendance_checking
 import io.github.nodyssey.ui.resources.profile_attendance_done
@@ -109,7 +116,6 @@ import io.github.nodyssey.ui.resources.profile_guest_benefit_messages
 import io.github.nodyssey.ui.resources.profile_guest_benefit_messages_hint
 import io.github.nodyssey.ui.resources.profile_guest_benefit_post
 import io.github.nodyssey.ui.resources.profile_guest_benefit_post_hint
-import io.github.nodyssey.ui.resources.profile_guest_section
 import io.github.nodyssey.ui.resources.profile_level
 import io.github.nodyssey.ui.resources.profile_level_unknown
 import io.github.nodyssey.ui.resources.profile_member_since
@@ -142,16 +148,22 @@ import io.github.nodyssey.ui.resources.profile_tile_providers
 import io.github.nodyssey.ui.resources.profile_tile_ruling
 import io.github.nodyssey.ui.resources.profile_tile_theme
 import io.github.nodyssey.ui.resources.profile_tile_topics
+import io.github.nodyssey.ui.resources.profile_tile_vps_calculator
 import io.github.nodyssey.ui.resources.profile_tools
 import io.github.nodyssey.ui.resources.settings_title
+import io.github.nodyssey.ui.resources.tab_profile
+import io.github.nodyssey.ui.theme.liquid.ThemeToggleButton
+import io.github.plaza.designsys.component.AdaptiveGlassButton
+import io.github.plaza.designsys.component.GlassAction
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerCardGap
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
+import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.ReadableTopBar
-import io.github.plaza.designsys.component.SectionLabel
 import io.github.plaza.designsys.component.TonalTile
 import io.github.plaza.designsys.component.UserAvatar
 import io.github.plaza.designsys.theme.ControlShape
@@ -162,7 +174,6 @@ import io.github.plaza.designsys.theme.Spacing
 import io.github.plaza.designsys.theme.TABULAR_FIGURES
 import io.github.plaza.designsys.theme.cardShadow
 import io.github.plaza.designsys.theme.floatShadow
-import io.github.plaza.designsys.theme.readableWidth
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -274,6 +285,9 @@ fun ProfileScreen(
     onRetryAttendanceBoard: () -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val isIosPad = LocalIosPad.current
+    val allowTwoColumns =
+        !isIosPad || (LocalIosPadLandscape.current ?: LocalWindowInfo.current.containerSize.let { it.width > it.height })
     // The sign-in request now runs on this screen, so its refusals have to land here too — and
     // through [SiteErrorSnackbar], because a bare sentence is the wrong answer to a wall: 领鸡腿
     // refused with 需要确认一下你不是机器人 and nothing to press left the reader knowing what was
@@ -290,21 +304,19 @@ fun ProfileScreen(
     )
     Scaffold(
         modifier = modifier,
-        // Both states get the same bar: a gear and nothing else. 2b and 9f open straight onto the
-        // account card with no title over it — the tab bar already says 我的 — and the signed-out
-        // screen, which used to carry 设置 as a row because it had no bar, now reaches it the same way
-        // the signed-in one does.
         topBar = {
-            // Over the content's own column — one 640dp column, or the two-column page's 1040 — so the gear
-            // sits above the edge of what it belongs to rather than in the window's corner.
             BoxWithConstraints {
+                val showTitle = isIosPad && maxWidth >= WideTabMinWidth
                 ReadableTopBar(
-                    maxContentWidth = if (maxWidth >= PROFILE_TWO_COLUMN_MIN_WIDTH) PROFILE_TWO_COLUMN_MAX_WIDTH else Sizes.readableContentWidth,
+                    maxContentWidth = profileContentWidth(maxWidth, isIosPad, allowTwoColumns),
                 ) { barInsets ->
                     TopAppBar(
                         windowInsets = barInsets,
-                        title = {},
-                        actions = { SettingsAction(hasAppUpdate = hasAppUpdate, onClick = destinations.settings) },
+                        title = { if (showTitle) Text(stringResource(Res.string.tab_profile)) },
+                        actions = {
+                            ThemeToggleButton()
+                            SettingsAction(hasAppUpdate = hasAppUpdate, onClick = destinations.settings)
+                        },
                         colors =
                         TopAppBarDefaults.topAppBarColors(
                             containerColor = MaterialTheme.colorScheme.background,
@@ -314,7 +326,12 @@ fun ProfileScreen(
                 }
             }
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            PlazaSnackbarHost(
+                snackbarHostState,
+                modifier = Modifier.padding(bottom = LocalFloatingBottomBarHeight.current),
+            )
+        },
     ) { padding ->
         if (!state.isSignedIn) {
             SignedOutProfile(
@@ -322,6 +339,7 @@ fun ProfileScreen(
                 destinations = destinations,
                 hasUnreadLotteryResults = hasUnreadLotteryResults,
                 hasUnreadMail = hasUnreadMail,
+                allowTwoColumns = allowTwoColumns,
                 modifier = Modifier.padding(padding),
             )
             return@Scaffold
@@ -365,10 +383,11 @@ fun ProfileScreen(
         }
         val attendance: @Composable () -> Unit = { AttendanceBanner(state, onAttendance, onAttendanceBoard) }
         val sections = profileSections(destinations, hasUnreadLotteryResults, hasUnreadMail)
-        val bottom = Spacing.lg + padding.calculateBottomPadding()
+        val bottom = Spacing.lg + padding.bottomWithFloatingBar()
         // Under the bottom bar rather than stopping at it — see [withoutBottom].
         BoxWithConstraints(Modifier.padding(padding.withoutBottom()).fillMaxSize()) {
-            if (maxWidth >= PROFILE_TWO_COLUMN_MIN_WIDTH) {
+            val contentWidth = profileContentWidth(maxWidth, isIosPad, allowTwoColumns)
+            if (allowTwoColumns && maxWidth >= PROFILE_TWO_COLUMN_MIN_WIDTH) {
                 /*
                  * A tablet's width. One 640dp column down the middle of it left two empty margins
                  * as wide as the column itself, so the page splits instead: who you are on the left,
@@ -380,7 +399,7 @@ fun ProfileScreen(
                     Modifier
                         .fillMaxSize()
                         .wrapContentWidth(Alignment.CenterHorizontally)
-                        .widthIn(max = PROFILE_TWO_COLUMN_MAX_WIDTH)
+                        .widthIn(max = contentWidth)
                         .padding(horizontal = LayerPageGutter),
                     horizontalArrangement = Arrangement.spacedBy(Spacing.lg),
                 ) {
@@ -407,7 +426,7 @@ fun ProfileScreen(
                 }
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().readableWidth(),
+                    modifier = Modifier.fillMaxSize().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = contentWidth),
                     contentPadding = PaddingValues(start = LayerPageGutter, end = LayerPageGutter, bottom = bottom),
                     verticalArrangement = Arrangement.spacedBy(LayerCardGap),
                 ) {
@@ -445,20 +464,31 @@ private fun SettingsAction(
     hasAppUpdate: Boolean,
     onClick: () -> Unit,
 ) {
-    Box {
-        IconButton(onClick = onClick) {
-            Icon(
-                Icons.Default.Settings,
-                contentDescription = stringResource(Res.string.settings_title),
-                modifier = Modifier.size(20.dp),
-            )
-        }
-        if (hasAppUpdate) {
-            UpdateDot(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 10.dp, end = 8.dp),
-            )
+    val label = stringResource(Res.string.settings_title)
+    AdaptiveGlassButton(
+        action = GlassAction(
+            label = label,
+            onClick = onClick,
+            symbol = "gearshape",
+            badge = hasAppUpdate,
+        ),
+        modifier = Modifier.size(Sizes.minTouchTarget),
+    ) {
+        Box {
+            IconButton(onClick = onClick) {
+                PlazaIcon(
+                    Icons.Default.Settings,
+                    contentDescription = label,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            if (hasAppUpdate) {
+                UpdateDot(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 10.dp, end = 8.dp),
+                )
+            }
         }
     }
 }
@@ -614,7 +644,7 @@ private fun IdentityRow(
             )
         }
         if (onSwitchAccount == null) {
-            Icon(
+            PlazaIcon(
                 Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -640,7 +670,7 @@ private fun AccountSwitchButton(onClick: () -> Unit) {
         contentPadding = ButtonDefaults.contentPaddingFor(height, hasStartIcon = true),
         modifier = Modifier.heightIn(min = height).semantics { contentDescription = description },
     ) {
-        Icon(PlazaIcons.SwapHoriz, contentDescription = null, modifier = Modifier.size(ButtonDefaults.iconSizeFor(height)))
+        PlazaIcon(PlazaIcons.SwapHoriz, contentDescription = null, modifier = Modifier.size(ButtonDefaults.iconSizeFor(height)))
         Spacer(Modifier.width(ButtonDefaults.iconSpacingFor(height)))
         Text(stringResource(Res.string.accounts_switch), style = MaterialTheme.typography.labelMedium)
     }
@@ -688,8 +718,8 @@ private fun AttendanceBanner(
             Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
                 when {
                     busy -> PlazaSpinner(Modifier.describedAsLoading(), size = 18.dp, color = content)
-                    done -> Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(22.dp))
-                    else -> Icon(PlazaIcons.EventAvailable, contentDescription = null, modifier = Modifier.size(22.dp))
+                    done -> PlazaIcon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(22.dp))
+                    else -> PlazaIcon(PlazaIcons.EventAvailable, contentDescription = null, modifier = Modifier.size(22.dp))
                 }
             }
             Column(Modifier.weight(1f).padding(vertical = Spacing.sm)) {
@@ -756,9 +786,8 @@ private data class ProfileTile(
  * There is no 资产 group. 鸡腿流水 and 星辰流水 are the balances on the account card above, 星辰转账 is
  * the 转账 on 星辰流水, and 邀请码 — bought with chicken, but a way into the community — is in 社区.
  *
- * 社区 carries 友站, which the older boards did not draw. It was the sixth link on 社区工具, and that
- * page is not reached from here while signed in — dropping the tile would have quietly deleted the
- * destination rather than moved it.
+ * 社区 carries 友站 and 社区工具, which the older boards did not draw. The latter is the home for VPS valuation and
+ * the other community utilities; keeping the entry here makes them reachable while signed in too.
  */
 private fun profileSections(destinations: ProfileDestinations, hasUnreadLotteryResults: Boolean, hasUnreadMail: Boolean): List<ProfileSection> =
     listOf(
@@ -777,7 +806,7 @@ private fun profileSections(destinations: ProfileDestinations, hasUnreadLotteryR
         ProfileSection(
             title = Res.string.profile_section_community,
             tiles =
-            listOf(
+            listOfNotNull(
                 ProfileTile(Res.string.profile_tile_award, PlazaIcons.MenuBook, destinations.award),
                 ProfileTile(Res.string.lottery_title, PlazaIcons.Alarm, destinations.lotteryAssistant, hasUnreadLotteryResults),
                 ProfileTile(Res.string.profile_tile_lucky, PlazaIcons.Casino, destinations.lucky),
@@ -787,6 +816,10 @@ private fun profileSections(destinations: ProfileDestinations, hasUnreadLotteryR
                 ProfileTile(Res.string.profile_tile_block, PlazaIcons.Block, destinations.blockList),
                 ProfileTile(Res.string.profile_tile_invite, PlazaIcons.ConfirmationNumber, destinations.invite),
                 ProfileTile(Res.string.mail_title, Icons.Default.Email, destinations.mail, hasUnreadMail, Res.string.mail_unread),
+                ProfileTile(Res.string.profile_tools, PlazaIcons.DashboardCustomize, destinations.tools),
+                destinations.vpsCalculator?.let { ProfileTile(Res.string.profile_tile_vps_calculator, PlazaIcons.Calculate, it) },
+                ProfileTile(Res.string.imagehost_title, PlazaIcons.CloudUpload, destinations.imageHost),
+                destinations.serverProbe?.let { ProfileTile(Res.string.probe_title, PlazaIcons.Dns, it) },
                 ProfileTile(Res.string.profile_tile_about_community, PlazaIcons.Forum, destinations.aboutCommunity),
             ),
         ),
@@ -814,6 +847,13 @@ private val PROFILE_TWO_COLUMN_MIN_WIDTH = 840.dp
 /** The two columns together stop growing here, centred, so a 13-inch landscape window is not all gap. */
 private val PROFILE_TWO_COLUMN_MAX_WIDTH = 1040.dp
 
+private fun profileContentWidth(availableWidth: Dp, isIosPad: Boolean, allowTwoColumns: Boolean): Dp =
+    when {
+        isIosPad && availableWidth >= WideTabMinWidth -> minOf(tabContentMaxWidth(isIosPad, landscape = allowTwoColumns), availableWidth - Spacing.lg * 2)
+        allowTwoColumns && availableWidth >= PROFILE_TWO_COLUMN_MIN_WIDTH -> PROFILE_TWO_COLUMN_MAX_WIDTH
+        else -> Sizes.readableContentWidth
+    }
+
 /** The account column's share of the row; the grid gets the rest. */
 private const val PROFILE_ACCOUNT_COLUMN_WEIGHT = 0.42f
 
@@ -828,13 +868,14 @@ private const val PROFILE_ACCOUNT_COLUMN_WEIGHT = 0.42f
  * the nearest pixel on its own, so on a card whose width in pixels leaves 2 or 3 over a multiple of
  * four, four tiles come to more than the row and the fourth wraps — three to a row with a hole on the
  * right, on some phones and not others. [Grid] shares the `fr` tracks out so they sum to the width,
- * and a short last row stays on the columns of the rows above it without filler.
+ * and a short last row stays on the columns of the rows above it without filler. Explicit zero
+ * track minima keep a long label from widening its column and squeezing its neighbours.
  */
 @Composable
 private fun ProfileGridCard(tiles: List<ProfileTile>) {
     LayerCard(contentPadding = PaddingValues(Spacing.xs), verticalArrangement = Arrangement.Top) {
         Grid(
-            config = { repeat(PROFILE_GRID_COLUMNS) { column(1.fr) } },
+            config = { repeat(PROFILE_GRID_COLUMNS) { column(minmax(0.dp, 1.fr)) } },
             modifier = Modifier.fillMaxWidth(),
         ) {
             // A cell hands its item loose constraints; the tile fills it so the whole quarter is the target.
@@ -869,12 +910,20 @@ private fun ProfileGridTile(
                 }
             },
         ) {
-            Icon(tile.icon, contentDescription = null, modifier = Modifier.size(20.dp))
+            PlazaIcon(tile.icon, contentDescription = null, modifier = Modifier.size(20.dp))
         }
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium, lineBreak = LineBreak.Heading),
             textAlign = TextAlign.Center,
+            // A translated calculator caption has an explicit line break. Fit both lines
+            // inside their quarter of the grid, including at larger system text sizes.
+            autoSize = if (tile.label == Res.string.profile_tile_vps_calculator) {
+                TextAutoSize.StepBased(minFontSize = 1.sp, maxFontSize = MaterialTheme.typography.labelSmall.fontSize)
+            } else {
+                null
+            },
+            minLines = 2,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -891,6 +940,7 @@ private fun SignedOutProfile(
     destinations: ProfileDestinations,
     hasUnreadLotteryResults: Boolean,
     hasUnreadMail: Boolean,
+    allowTwoColumns: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val welcome: @Composable () -> Unit = {
@@ -956,30 +1006,28 @@ private fun SignedOutProfile(
         }
     }
     val guestTools: @Composable () -> Unit = {
-        Column {
-            SectionLabel(stringResource(Res.string.profile_guest_section))
-            Spacer(Modifier.height(8.dp))
-            // The four tools 9f draws, then 社区工具 itself: that page also holds 友站, 关于社区 and
-            // 邀请好友, which a guest used to reach through it and still should.
-            ProfileGridCard(
-                listOf(
-                    ProfileTile(Res.string.profile_tile_award, PlazaIcons.MenuBook, destinations.award),
-                    ProfileTile(Res.string.profile_tile_ruling, PlazaIcons.Gavel, destinations.ruling),
-                    ProfileTile(Res.string.lottery_title, PlazaIcons.Alarm, destinations.lotteryAssistant, hasUnreadLotteryResults),
-                    ProfileTile(Res.string.profile_tile_lucky, PlazaIcons.Casino, destinations.lucky),
-                    ProfileTile(
-                        Res.string.profile_tile_providers,
-                        Icons.Default.ShoppingCart,
-                        destinations.providers,
-                    ),
-                    ProfileTile(Res.string.profile_tools, PlazaIcons.DashboardCustomize, destinations.tools),
-                    ProfileTile(Res.string.mail_title, Icons.Default.Email, destinations.mail, hasUnreadMail, Res.string.mail_unread),
+        // The four tools 9f draws, then 社区工具 itself: that page also holds 友站, 关于社区 and
+        // 邀请好友, which a guest used to reach through it and still should.
+        ProfileGridCard(
+            listOfNotNull(
+                ProfileTile(Res.string.profile_tile_award, PlazaIcons.MenuBook, destinations.award),
+                ProfileTile(Res.string.profile_tile_ruling, PlazaIcons.Gavel, destinations.ruling),
+                ProfileTile(Res.string.lottery_title, PlazaIcons.Alarm, destinations.lotteryAssistant, hasUnreadLotteryResults),
+                ProfileTile(Res.string.profile_tile_lucky, PlazaIcons.Casino, destinations.lucky),
+                ProfileTile(
+                    Res.string.profile_tile_providers,
+                    Icons.Default.ShoppingCart,
+                    destinations.providers,
                 ),
-            )
-        }
+                ProfileTile(Res.string.profile_tools, PlazaIcons.DashboardCustomize, destinations.tools),
+                ProfileTile(Res.string.mail_title, Icons.Default.Email, destinations.mail, hasUnreadMail, Res.string.mail_unread),
+                destinations.serverProbe?.let { ProfileTile(Res.string.probe_title, PlazaIcons.Dns, it) },
+            ),
+        )
     }
     BoxWithConstraints(modifier.fillMaxSize()) {
-        if (maxWidth >= PROFILE_TWO_COLUMN_MIN_WIDTH) {
+        val contentWidth = profileContentWidth(maxWidth, LocalIosPad.current, allowTwoColumns)
+        if (allowTwoColumns && maxWidth >= PROFILE_TWO_COLUMN_MIN_WIDTH) {
             // The signed-in page's split, for the same reason: why to sign in on the left, what a
             // guest can already use on the right.
             Row(
@@ -987,7 +1035,7 @@ private fun SignedOutProfile(
                 Modifier
                     .fillMaxSize()
                     .wrapContentWidth(Alignment.CenterHorizontally)
-                    .widthIn(max = PROFILE_TWO_COLUMN_MAX_WIDTH)
+                    .widthIn(max = contentWidth)
                     .padding(horizontal = LayerPageGutter),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.lg),
             ) {
@@ -1015,7 +1063,7 @@ private fun SignedOutProfile(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize().readableWidth(),
+                modifier = Modifier.fillMaxSize().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = contentWidth),
                 contentPadding = PaddingValues(start = LayerPageGutter, end = LayerPageGutter, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -1038,7 +1086,7 @@ private fun WelcomeMark() {
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(40.dp))
+            PlazaIcon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(40.dp))
         }
     }
 }
@@ -1061,7 +1109,7 @@ private fun SignedOutBenefit(
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
+                PlazaIcon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

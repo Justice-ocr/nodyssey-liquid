@@ -55,7 +55,7 @@ interface CollectedPostMetaStore {
     fun observe(): Flow<Map<Long, CollectedPostMeta>>
 
     /**
-     * The collection itself, in collection order, as of the last complete walk of the endpoint.
+     * The collection itself, in collection order, including any prefix already fetched by an incomplete walk.
      *
      * The 收藏 list reads from here rather than from the request that filled it, which is what makes
      * the screen open onto content with the network off. Empty until a walk has recorded one — a
@@ -76,7 +76,10 @@ interface CollectedPostMetaStore {
      * one is the only way this device hears that it was un-collected somewhere else. Their details
      * stay — see the DAO — so re-collecting one does not cost the row what it knew.
      */
-    suspend fun rememberCollection(metas: List<CollectedPostMeta>)
+    suspend fun rememberCollection(metas: List<CollectedPostMeta>) = rememberCollectionPage(metas, offset = 0, endReached = true)
+
+    /** Writes one page after [offset] confirmed rows. The cached tail stays available until [endReached]. */
+    suspend fun rememberCollectionPage(metas: List<CollectedPostMeta>, offset: Int, endReached: Boolean)
 
     /** Takes threads off the list, for the moment this account un-collects one. */
     suspend fun forget(postIds: Collection<Long>)
@@ -107,17 +110,14 @@ class RoomCollectedPostMetaStore(
         dao.trimTo(MAX_REMEMBERED)
     }
 
-    override suspend fun rememberCollection(metas: List<CollectedPostMeta>) {
+    override suspend fun rememberCollectionPage(metas: List<CollectedPostMeta>, offset: Int, endReached: Boolean) {
         val now = clock.nowMillis()
-        // Not short-circuited on empty: a collection emptied on another device is a fact this walk
-        // has just established, and returning early here would leave the old list on screen forever.
-        dao.replaceCollection(metas.map { it.toEntity(now) }, now)
-        dao.trimTo(MAX_REMEMBERED)
+        dao.rememberCollectionPage(metas.map { it.toEntity(now) }, offset, endReached, now)
+        if (endReached) dao.trimTo(MAX_REMEMBERED)
     }
 
     override suspend fun forget(postIds: Collection<Long>) {
-        if (postIds.isEmpty()) return
-        dao.unlist(postIds.toList())
+        postIds.toList().chunked(500).forEach { dao.unlist(it) }
     }
 
     override suspend fun relist(postIds: List<Long>) = dao.replaceOrder(postIds)

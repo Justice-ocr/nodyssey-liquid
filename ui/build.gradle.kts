@@ -3,6 +3,7 @@
 @file:OptIn(org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi::class)
 
 import com.android.build.api.withAndroid
+import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest
 
 plugins {
     id("plaza.kmp.library")
@@ -109,6 +110,7 @@ kotlin {
             // Avatars, stickers and attachments. `:designsys` already puts `coil-compose` on its
             // implementation face; a screen names `ImageRequest` and `AsyncImage` itself.
             implementation(libs.coil.compose)
+            implementation(libs.zoomimage.coil)
 
             // `BackHandler` in `commonMain` — the same line `:designsys` carries, and for the same
             // reason: the androidx one ships inside `activity-compose`.
@@ -163,6 +165,13 @@ kotlin {
             implementation(libs.androidx.core.ktx)
         }
     }
+}
+
+// UIKit pattern detection needs the simulator's pasteboard service. Kotlin 2.4's default
+// standalone mode starts no system services; use a booted simulator instead.
+tasks.withType<KotlinNativeSimulatorTest>().configureEach {
+    standalone.set(false)
+    device.set(providers.gradleProperty("nodyssey.iosTestDevice").orElse("booted"))
 }
 
 /*

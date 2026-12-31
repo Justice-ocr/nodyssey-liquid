@@ -1,5 +1,6 @@
 package io.github.nodyssey.data
 
+import androidx.compose.runtime.Immutable
 import androidx.paging.ExperimentalPagingApi
 import androidx.paging.LoadState
 import androidx.paging.LoadStates
@@ -8,6 +9,7 @@ import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.map
 import io.github.nodyssey.core.NodeSeekSite
+import io.github.nodyssey.data.composer.PostPermission
 import io.github.nodyssey.data.local.CacheSessionEntity
 import io.github.nodyssey.data.local.CommentEntity
 import io.github.nodyssey.data.local.FeedPostRow
@@ -15,7 +17,7 @@ import io.github.nodyssey.data.local.NodeSeekDatabase
 import io.github.nodyssey.data.local.ReadHistoryRow
 import io.github.nodyssey.data.local.ReadMarkEntity
 import io.github.nodyssey.data.local.ReadingPositionEntity
-import io.github.nodyssey.data.local.toSnapshot
+import io.github.nodyssey.data.local.ThreadSnapshotDecoder
 import io.github.nodyssey.data.local.toSummary
 import io.github.nodyssey.data.local.writeTransaction
 import io.github.nodyssey.data.settings.SettingsRepository
@@ -31,9 +33,11 @@ import io.github.plaza.core.net.SiteException
 import io.github.plaza.core.runCatchingExceptCancellation
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -42,8 +46,11 @@ import kotlinx.coroutines.flow.onStart
  * One row as the list renders it: the post, plus what the user has already seen of it.
  *
  * Read state is joined in at the data layer rather than looked up per row by the UI. A composable
- * that queries while it draws is how a scroll turns janky.
+ * that queries while it draws is how a scroll turns janky. `@Immutable` for the reason given on
+ * [PostSummary]: opening a thread marks it read, the feed reloads, and every row arrives as a new
+ * object even though only one of them changed.
  */
+@Immutable
 data class FeedPost(
     val summary: PostSummary,
     val isRead: Boolean,
@@ -209,6 +216,12 @@ interface PostRepository {
     suspend fun threadReplyCount(postId: Long): Int? = null
 
     /**
+     * Fetches a single thread [page] for in-place quote preview without mutating the cached reading
+     * window in Room. Falls back to a downloaded offline copy when the network is unreachable.
+     */
+    suspend fun peekThreadPage(postId: Long, page: Int): PostDetail? = null
+
+    /**
      * Fetches [page] and makes it the whole of the cached thread. Throws on failure.
      *
      * This is what a first read, a retry and a jump all are: one page, read fresh, with no claim that
@@ -221,7 +234,8 @@ interface PostRepository {
     )
 
     /**
-     * Fetches [page] and adds it to the cached slice, keeping what is already there. Throws on failure.
+     * Adds [page] to the cached slice and returns the total page count reported by that page.
+     * Throws on failure.
      *
      * For the pages a reader reaches by continuing — the next one as they scroll off the end, the
      * previous one as they page back. A [page] that does not adjoin the cached slice cannot be
@@ -230,7 +244,7 @@ interface PostRepository {
     suspend fun extendThread(
         postId: Long,
         page: Int,
-    )
+    ): Int
 
     /** True when the cached thread is recent enough that opening it need not hit the network. */
     suspend fun isThreadFresh(postId: Long): Boolean
@@ -256,19 +270,17 @@ interface PostRepository {
     suspend fun cachedPages(postId: Long): IntRange?
 
     /**
-     * Records that the user has opened this thread.
-     *
-     * The baseline for "new since" is taken from the stored post rather than passed in, so the badge
-     * later compares like with like.
+     * Records a read up to the feed count or [loadedFloor], whichever is newer. The latter is the
+     * highest numbered reply in the displayed window, excluding featured copies from later pages.
      */
-    suspend fun markThreadRead(postId: Long)
+    suspend fun markThreadRead(postId: Long, loadedFloor: Int = 0)
 
     /**
      * Advances the unread baseline for one reply this account has just published.
      *
-     * A normal read takes its baseline from the last feed refresh. That count necessarily predates
-     * a reply sent from the detail screen, so leaving it unchanged makes the user's own floor appear
-     * as "1 条新回复" when the feed next refreshes.
+     * The last read can predate a reply sent from the detail screen. Until that floor reaches
+     * the screen, leaving the baseline unchanged would make the user's own floor appear as
+     * "1 条新回复" when the feed next refreshes.
      */
     suspend fun noteOwnReplyPublished(postId: Long)
 
@@ -283,7 +295,7 @@ interface PostRepository {
         postId: Long,
         commentId: Long,
         action: ReactionAction,
-    )
+    ): ReactionOutcome
 
     /** Today's remaining free 加鸡腿, or null when the site would not say. */
     suspend fun freeChickenLegs(): FreeChickenLegs?
@@ -297,6 +309,10 @@ interface PostRepository {
         postId: Long,
         collected: Boolean,
     )
+
+    /** Writes the OP's reply pin and returns the accepted state. A subsequent read loads page 1. */
+    suspend fun setCommentPinned(postId: Long, commentId: Long, pinned: Boolean): Boolean =
+        throw SiteException(SiteError.NotWired)
 
     /** Threads this device has opened, most recent first. Local only — the site keeps no such list. */
     fun readHistory(): Flow<List<ReadHistoryEntry>>
@@ -381,6 +397,9 @@ class OfflineFirstPostRepository(
      */
     private val collectedMeta: CollectedPostMetaStore? = null,
     private val historyAccounts: ReadingHistoryAccounts = ReadingHistoryAccounts(database),
+    private val showHomePinnedPosts: Flow<Boolean> = flowOf(true),
+    private val pins: PostPinWriter? = null,
+    private val onCollectionChanged: suspend () -> Unit = {},
 ) : PostRepository {
     override fun feed(
         categorySlug: String?,
@@ -388,7 +407,7 @@ class OfflineFirstPostRepository(
         startPage: Int,
     ): Flow<PagingData<FeedPost>> {
         val feedKey = feedKeyFor(categorySlug, sort)
-        return pagedFeed(feedKey, startPage) { page -> remote.loadList(categorySlug, page, sort) }
+        return pagedFeed(feedKey, startPage, showHomePinnedPosts) { page -> remote.loadList(categorySlug, page, sort) }
     }
 
     override fun feedTotalPages(
@@ -410,9 +429,10 @@ class OfflineFirstPostRepository(
         // The same reveal the pager was built under; counting under the other one is off by however
         // many blocked posts sit above the page.
         val includeBlocked = showBlockedContent.first()
+        val includePinned = showHomePinnedPosts.first()
         val dao = database.feedDao()
-        val sortIndex = dao.firstSortIndexOnPage(feedKey, page, includeBlocked) ?: return null
-        return dao.countRowsBefore(feedKey, sortIndex, includeBlocked)
+        val sortIndex = dao.firstSortIndexOnPage(feedKey, page, includeBlocked, includePinned) ?: return null
+        return dao.countRowsBefore(feedKey, sortIndex, includeBlocked, includePinned)
     }
 
     override fun searchFeed(
@@ -448,22 +468,24 @@ class OfflineFirstPostRepository(
     private fun pagedFeed(
         feedKey: String,
         startPage: Int = FeedRemoteMediator.FIRST_PAGE,
+        showPinnedPosts: Flow<Boolean> = flowOf(true),
         loadPage: suspend (page: Int) -> PostListPage,
     ): Flow<PagingData<FeedPost>> =
-        showBlockedContent.distinctUntilChanged().flatMapLatest { includeBlocked ->
-            Pager(
-                config = FEED_PAGING_CONFIG,
-                remoteMediator =
-                FeedRemoteMediator(
-                    feedKey = feedKey,
-                    database = database,
-                    clock = clock,
-                    startPage = startPage,
-                    loadPage = loadPage,
-                ),
-                pagingSourceFactory = { database.feedDao().pagingSource(feedKey, includeBlocked) },
-            ).flow
-        }.map { pagingData -> pagingData.map(FeedPostRow::toFeedPost) }
+        combine(showBlockedContent, showPinnedPosts) { blocked, pinned -> blocked to pinned }
+            .distinctUntilChanged().flatMapLatest { (includeBlocked, includePinned) ->
+                Pager(
+                    config = FEED_PAGING_CONFIG,
+                    remoteMediator =
+                    FeedRemoteMediator(
+                        feedKey = feedKey,
+                        database = database,
+                        clock = clock,
+                        startPage = startPage,
+                        loadPage = loadPage,
+                    ),
+                    pagingSourceFactory = { database.feedDao().pagingSource(feedKey, includeBlocked, includePinned) },
+                ).flow
+            }.map { pagingData -> pagingData.map(FeedPostRow::toFeedPost) }
 
     override fun search(query: String): Flow<List<FeedPost>> {
         val escaped = query.trim().escapeLikePattern()
@@ -537,7 +559,11 @@ class OfflineFirstPostRepository(
         database.collectedPostMetaDao().clearAll()
     }
 
-    override fun thread(postId: Long): Flow<ThreadSnapshot?> = database.postDetailDao().observeThread(postId).map { it?.toSnapshot() }
+    override fun thread(postId: Long): Flow<ThreadSnapshot?> =
+        flow {
+            val decoder = ThreadSnapshotDecoder()
+            database.postDetailDao().observeThread(postId).collect { emit(decoder.decode(it)) }
+        }
 
     override suspend fun threadReplyCount(postId: Long): Int? {
         val thread = thread(postId).first() ?: return null
@@ -567,24 +593,39 @@ class OfflineFirstPostRepository(
         return count
     }
 
+    override suspend fun peekThreadPage(postId: Long, page: Int): PostDetail? =
+        runCatchingExceptCancellation { remote.loadDetail(postId, page) }
+            .recoverCatching { thrown ->
+                storedPageFor(postId, page, thrown)?.detail ?: throw thrown
+            }.getOrThrow()
+
     override suspend fun refreshThread(
         postId: Long,
         page: Int,
-    ) = loadThreadPage(postId, page, replacesWindow = true)
+    ) {
+        loadThreadPage(postId, page, replacesWindow = true)
+    }
 
     override suspend fun extendThread(
         postId: Long,
         page: Int,
-    ) = loadThreadPage(postId, page, replacesWindow = false)
+    ): Int = loadThreadPage(postId, page, replacesWindow = false)
 
     private suspend fun loadThreadPage(
         postId: Long,
         page: Int,
         replacesWindow: Boolean,
-    ) {
+    ): Int {
         val fetched =
             runCatchingExceptCancellation { remote.loadDetail(postId, page) to clock.nowMillis() }
                 .recoverCatching { thrown ->
+                    // NodeSeek can hide a level-gated thread behind a bare 404 for guests.
+                    if (thrown is SiteException && thrown.error == SiteError.Http(404) &&
+                        database.cacheSessionDao().find()?.authenticated == false &&
+                        database.feedDao().findPost(postId)?.lockLevel?.let(::PostPermission)?.requiredLevel != null
+                    ) {
+                        throw SiteException(SiteError.LoginRequired, cause = thrown)
+                    }
                     val stored = storedPageFor(postId, page, thrown) ?: throw thrown
                     stored.detail to stored.downloadedAtMillis
                 }.getOrThrow()
@@ -612,6 +653,7 @@ class OfflineFirstPostRepository(
         )
         database.postDetailDao().trimTo(MAX_CACHED_THREADS)
         rememberFromPage(detail)
+        return detail.totalPages
     }
 
     /**
@@ -682,22 +724,24 @@ class OfflineFirstPostRepository(
     override suspend fun cachedPages(postId: Long): IntRange? =
         database.postDetailDao().findDetail(postId)?.let { it.firstLoadedPage..it.lastLoadedPage }
 
-    override suspend fun markThreadRead(postId: Long) = historyAccounts.withCurrent {
+    override suspend fun markThreadRead(postId: Long, loadedFloor: Int) = historyAccounts.withCurrent {
         val listRow = database.feedDao().findPost(postId)
         // The cached thread is the better source for a deep link: it is what was just rendered,
         // whereas `posts` holds nothing at all for a thread no feed ever carried.
         val cached = database.postDetailDao().findDetail(postId)
+        val seen = maxOf(listRow?.commentCount ?: 0, loadedFloor)
+        // A deep link to page one can advance the read mark without telling us the thread total.
+        val knownTotal = listRow?.commentCount != null ||
+            (loadedFloor > 0 && cached != null && cached.lastLoadedPage >= cached.totalPages)
         database.readMarkDao().markRead(
             postId = postId,
-            // Zero when the post was never in a cached list (a deep link), which is the honest
-            // baseline: every reply is then genuinely new to this user.
-            commentCount = listRow?.commentCount ?: 0,
+            commentCount = seen,
             nowMillis = clock.nowMillis(),
             title = cached?.title ?: listRow?.title,
             authorName = cached?.body?.authorName ?: listRow?.authorName,
             authorUid = cached?.body?.authorUid ?: listRow?.authorUid,
             categoryTitle = cached?.body?.categoryTitle ?: listRow?.categoryTitle,
-            totalComments = listRow?.commentCount,
+            totalComments = seen.takeIf { knownTotal },
         )
         trimReadHistory()
     }
@@ -782,15 +826,23 @@ class OfflineFirstPostRepository(
         postId: Long,
         commentId: Long,
         action: ReactionAction,
-    ) {
+    ): ReactionOutcome {
         val writer = reactions ?: throw SiteException(SiteError.NotWired)
         val outcome = writer.react(postId = postId, commentId = commentId, action = action)
         database.postDetailDao().updateReactions(postId, commentId) { previous ->
             previous.applying(action, outcome)
         }
+        return outcome
     }
 
     override suspend fun freeChickenLegs(): FreeChickenLegs? = reactions?.freeChickenLegs()
+
+    override suspend fun setCommentPinned(postId: Long, commentId: Long, pinned: Boolean): Boolean {
+        val writer = pins ?: throw SiteException(SiteError.NotWired)
+        val accepted = writer.setPinned(postId, commentId, pinned)
+        database.postDetailDao().updateCommentPin(postId, commentId, accepted)
+        return accepted
+    }
 
     override suspend fun setCollected(
         postId: Long,
@@ -798,6 +850,7 @@ class OfflineFirstPostRepository(
     ) {
         val writer = collections ?: throw SiteException(SiteError.NotWired)
         val outcome = writer.setCollected(postId = postId, collected = collected)
+        onCollectionChanged()
         // The site's echo, not the request: see [CollectionOutcome.collected].
         database.postDetailDao().updateCollection(postId, outcome.collected, outcome.postCollectionCount)
         if (outcome.collected) {

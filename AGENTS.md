@@ -1,5 +1,32 @@
 # Repository Guidelines
 
+## Workflow at a glance
+
+The rules a change is most often wrong about, kept here because agents load this file truncated.
+The sections they point at — Branching & Commit Workflow, Merge gate, Android packaging
+preferences — have the detail.
+
+1. **Every change reaches `dev` through its own pull request** from a `<type>/<slug>` branch cut
+   from `origin/dev`. There is no local integration branch: do not merge feature branches into a
+   local `dev`, or into a dated batch branch such as `feature/dev-2026-12-05`, to sync later. A local
+   `dev`, if there is one, only ever fast-forwards to `origin/dev`.
+2. **The user reviews a finished change on its branch before anything leaves the machine.** Hand it
+   over locally — the diff, what was verified, and a `devRelease` build on the phone when it is
+   visible — and wait; do not merge it into a local `dev` meanwhile. Once the user approves the
+   branch, push it and open the pull request: that approval is the go-ahead to merge on green CI
+   (Merge gate). Changes CI asks for afterwards are shown to the user again before merging.
+3. **Iterating on a phone uses the development identity**: `./gradlew :app:installDevRelease` (or
+   `installDebug`) installs `io.github.nodyssey.dev` beside the real app. It takes no version.
+4. **A test version is a build handed to somebody else.** Cut `test/<versionName>` from `origin/dev`,
+   commit only the `gradle.properties` bump, and push the `v<versionName>` tag; `release.yml` signs
+   and publishes the prerelease. Every test build has a tag, and none is built from uncommitted or
+   unpushed code.
+5. **Before the release pull request (`dev` → `main`) merges**, the Apple checks pass on `dev`:
+   `gh workflow run ios-test.yml --repo weishiair/nodyssey --ref dev -f platform=ios -f checks_only=true`.
+   The tag comes after the merge.
+6. Never push to `dev` or `main` directly, never force-push or rewrite a pushed branch, and never
+   commit APKs, IPAs, keystores or credentials.
+
 ## Project Structure & Module Organization
 
 Two application shells over four libraries, plus two modules that exist only to exercise the others:
@@ -88,13 +115,15 @@ That is `RobolectricApp.beforeTest` in `:ui` and `:app`, and `DesignsysTestApp` 
 
 ## Build, Test, and Development Commands
 
-The project requires JDK 21 and Android SDK 37. Use the checked-in Gradle wrapper:
+The project requires JDK 21 and Android SDK 37.1. Use the checked-in Gradle wrapper:
 
 - `./gradlew :app:assembleDebug` builds the debug APK.
+- `./gradlew :app:installDebug` and `./gradlew :app:installDevRelease` put a development build on a connected phone as `io.github.nodyssey.dev` ("Nodyssey Dev"): beside the installed fork build rather than over it, with data of its own. `devRelease` is the release build — R8, resource shrinking, the two phone ABIs, not debuggable — signed with the debug key; use it whenever feel or performance is the question, which `debug` cannot answer. The two share a key, replace each other in place, and neither takes a version bump.
 - `./gradlew testDebugUnitTest testAndroidHostTest jvmTest` runs JVM, Robolectric, Room, Paging, and Compose tests. Unqualified on purpose — `:app:testDebugUnitTest` compiles the library modules but runs none of their tests. The second name is the KMP modules': they have no build types, so `testDebugUnitTest` does not exist there and their tests would be silently skipped. The third is a different platform rather than another name for the same one — it runs the common tests again on the desktop JVM, and it is what executes `:gallery`.
 - `./gradlew :gallery:run` opens the design system in a desktop window. Not a gate; it is how a change to `:designsys` gets looked at without an emulator.
 - `./gradlew :ui:testAndroidHostTest -PrenderUi --tests '*XxxScreenRenderTest'` renders a screen to `ui/build/outputs/renders/*.png` for a pull request to carry. Off by default — the render classes skip themselves — and nothing is committed; see `ui/src/androidHostTest/kotlin/io/github/nodyssey/render/ScreenRender.kt`.
 - `./gradlew :shared:macosArm64Test` runs the same common tests on Kotlin/Native. Mac only — the everyday CI jobs run on Linux and never execute it, so it stays a local gate; the release workflow's macOS job runs it once per tag as a backstop. It is what catches common code that only the JVM accepts. It needs a full Xcode rather than the Command Line Tools: if `xcode-select -p` answers `/Library/Developer/CommandLineTools`, the link step fails inside `CurrentXcode.xcrun`, and the fix is to prefix the command with `DEVELOPER_DIR=` pointing at whichever Xcode is installed — not to change `xcode-select` globally. Do not hardcode `/Applications/Xcode.app`: a `DEVELOPER_DIR` naming a path that does not exist overrides a working default and produces the same failure it was meant to avoid.
+- UIKit tests need a booted simulator: `device=$(bash .github/scripts/boot-ios-test-simulator.sh)` then `./gradlew :designsys:iosSimulatorArm64Test :ui:iosSimulatorArm64Test "-Pnodyssey.iosTestDevice=$device"`. Kotlin's standalone mode omits system services such as the pasteboard server. Shut down the test device with `xcrun simctl shutdown "$device"` before optimized app linking; CI does this even after a failed test.
 - `./gradlew :app:lintDebug` runs Android lint with warnings treated as errors. `checkDependencies` is on, so this one invocation also covers the libraries the app depends on.
 - `./gradlew spotlessCheck` verifies formatting; `./gradlew spotlessApply` fixes it.
 - `./gradlew resolveAndLockAll --write-locks` refreshes every module's `gradle.lockfile` after dependency changes. Commit all of them.
@@ -106,20 +135,26 @@ Before submitting, run the same gates as `.github/workflows/ci.yml`. After build
 - A request to build an APK means the optimized **Release** APK: R8 and resource shrinking on,
   `arm64-v8a` + `armeabi-v7a`, no LeakCanary. The expected size is about 10–12 MB; do not substitute
   an all-ABI Debug APK unless explicitly requested.
-- Check the published stable version and previous test builds before assigning a version. After
-  stable `1.3.4` (89), `1.3.5-test.1` (91), `1.3.5-test.2` (92), `1.3.5-test.3` (93),
-  `1.3.5-test.4` (94), `1.3.5-test.5` (95), the iOS tests `1.3.5-ios-test.1` (96),
-  `1.3.5-ios-test.2` (97), `1.3.5-ios-test.3` (98) and `1.3.5-ios-test.4` (99) are assigned.
-  Stable `1.3.5` uses 100. The `1.3.6-test.1` through `1.3.6-test.10` snapshots use 101–110;
-  `1.3.6-ios-test.1` and `1.3.6-ios-test.2` use 111 and 112. Stable `1.3.6` uses 113;
-  the next test is `1.3.7-test.1` (114).
-  Subsequent tests increment both `-test.N` and Android `versionCode`; never reuse an older code.
+- The next `versionCode` is one above the highest any tag has used. The tags are the record, because
+  every build that leaves the machine has one; this prints the highest:
+
+  ```bash
+  git fetch --tags origin
+  for t in $(git tag -l 'v*'); do git show "$t:gradle.properties" 2>/dev/null; done | sed -n 's/^nodyssey\.versionCode=//p' | sort -n | tail -1
+  ```
+
+  At stable `1.4.1` that is 216. The untagged local test builds from before this rule used codes up
+  to 215, all below it. Subsequent tests increment both `-test.N` and Android `versionCode`; never
+  reuse an older code.
 - Keep the version in `gradle.properties`, name the artifact `nodyssey-v<versionName>.apk`, and
   publish test tags as GitHub prereleases. Legacy `-dev.N` tags remain supported.
 - The fork's normal install identity is `io.github.nodyssey.debug`, selected with
   `-Pnodyssey.echRelease=true`, and its existing signing key. Do not silently replace either with
   a temporary package ID or another certificate. If the matching key is unavailable, explain that
   limitation; an unsigned APK is not an installable deliverable.
+- Iterating on your own phone is what `devRelease` is for, not a test version. A `-test.N` build is
+  one handed to somebody else, so it is the only kind that takes a new `versionCode`, a tag and a
+  prerelease.
 - On the configured Windows machine, keep the signing files outside the checkout under
   `%USERPROFILE%\.nodyssey\signing`. The four signing variables are saved in the Windows user's
   environment. If an already running terminal or agent has not inherited them, dot-source
@@ -133,19 +168,18 @@ Before submitting, run the same gates as `.github/workflows/ci.yml`. After build
 ## Dependencies & Official APIs
 
 `gradle/libs.versions.toml` is the single source of truth for every version, and it is kept current
-on purpose: AGP 9.4.1 / Kotlin 2.4.20 / Compose BOM 2026.09.00 / Material 3 1.5.0-alpha29 /
-Compose Multiplatform 1.13.0-alpha01 (Material 3 and the adaptive libraries are separate version lines,
-1.13.0-alpha01 and 1.3.0-rc01) / Navigation 3 / OkHttp 5 / Coil 3 / Room 2.8 / Paging 3.5 /
-coroutines 1.11 / kotlinx-datetime 0.8 / Ksoup 0.2, on JDK 21, compileSdk 37, minSdk 26, targetSdk 36. Never inline a version in a build
+on purpose: AGP 9.5.3 / Kotlin 2.4.20 / Compose BOM 2026.11.01 / Material 3 1.5.0 /
+Compose Multiplatform 1.13.0 (Material 3 and the adaptive libraries are separate version lines,
+1.13.0 and 1.3.0-rc01) / Navigation 3 / OkHttp 5 / Coil 3 / Room 2.8 / Paging 3.5 /
+coroutines 1.11 / kotlinx-datetime 0.8 / Ksoup 0.2, on JDK 21, compileSdk 37.1, minSdk 26, targetSdk 36. Never inline a version in a build
 file, and run `./gradlew resolveAndLockAll --write-locks` after any dependency change. The SDK levels
 and the JDK now live in the `build-logic` convention plugins rather than in a module's build file.
 
 **Every module names Compose as `org.jetbrains.compose`, `:app` included** (step B4). The package
 names are androidx's either way, so no source file cares; on Android each of those coordinates is an
-empty pointer aar that depends on the androidx artifact of the same name. Which androidx version it
-asks for is the pointer's choice, and for material3, the adaptive libraries and material-icons it is
-older than this catalog — the `constraints` block at the end of `app/build.gradle.kts` is what holds
-those three forward, so read it before changing any of the four version lines above. The androidx
+empty pointer aar that depends on the androidx artifact of the same name. The `constraints` block in
+`app/build.gradle.kts` covers adaptive and material-icons. Material 3 now resolves to AndroidX
+1.5.0 through Compose Multiplatform itself. The androidx
 Compose BOM is no longer on `implementation` anywhere: it versions `ui-test-junit4`,
 `ui-test-manifest` and `ui-tooling`, and nothing else. Those three are the exception to the rule
 above, and what they have in common is an AndroidManifest — the one thing a multiplatform artifact
@@ -170,9 +204,8 @@ it with a hand-rolled equivalent. In practice:
   say so in a comment at the site: which API was tried, what it could not do, and the condition
   under which the workaround should be removed.
 
-Material 3 stays on a 1.5 alpha because that is where these APIs are public, and Compose
-Multiplatform is on an alpha with it — the `composeMultiplatform` comment in the catalog says why.
-Treat every bump of those as behavioural: run the full UI, lint, and release gates before trusting it.
+Treat every Material 3 or Compose Multiplatform bump as behavioural: run the full UI, lint, and
+release gates before trusting it.
 
 ## Coding Style & Naming Conventions
 
@@ -200,18 +233,23 @@ are disposable.
 
 - `main` is the stable line. Only `dev` merges here, at release time; release tags are cut from it.
   Never put a test version bump on `main`.
-- `dev` is the integration line for the next release. Feature and fix branches merge here, and test
-  snapshots are cut from here. Keep its `gradle.properties` at the last stable version
-  (`1.3.6 / 113` after this release) — the test branch owns the bump.
+- `dev` is the integration line for the next release. Feature and fix branches merge here, each
+  through its own pull request, and test snapshots are cut from here. It exists on GitHub only: a
+  local `dev` is a mirror that fast-forwards to `origin/dev` and is never merged into. Keep its
+  `gradle.properties` at the latest stable version — the release preparation pull request moves it,
+  and the test branch owns any test bump.
 - Feature and fix branches use `<type>/<slug>`, with `type` one of `feature`, `fix`, `ios`,
   `android` or `docs` (for example `feature/original-thread-layout`). One feature per branch; do not
   mix an Android screen change and an iOS fix unless the user asked for a combined build. Legacy
   names such as `ios/port-wa-fixes` and `codex/terminal-reports` stay.
-- Test snapshots use `test/<versionName>` (`test/1.3.5-test.5`). Cut one from `dev` **after** its
-  features are merged — or from a combined commit the user explicitly asked for — change only
-  `gradle.properties` (both `versionCode` and `versionName`), build, tag `v<versionName>` as a
-  GitHub prerelease, and never merge the test branch back. Delete it after publishing if you like;
-  the tag keeps it.
+- Test snapshots use `test/<versionName>` (`test/1.3.5-test.5`) and exist to hand a build to
+  somebody else; your own phone runs `devRelease` instead. Cut one from `origin/dev` **after** its
+  features are merged — or from a combined commit the user explicitly asked for — and commit only
+  `gradle.properties` (both `versionCode` and `versionName`). Tag that commit `v<versionName>` and
+  push the tag: `release.yml` checks the tag against `gradle.properties`, signs with the release key
+  and publishes the prerelease. Build one locally only when CI cannot, and then from the committed,
+  tagged state. Never merge the test branch back, and never use it to integrate features; delete it
+  after publishing if you like — the tag keeps it.
 - Do not commit another branch's or another agent's uncommitted work. Run `git status` first; when
   the tree is mixed, stage explicit paths instead of `git add -A`.
 
@@ -228,18 +266,56 @@ are disposable.
 
 ### Push, merge and pull requests
 
-- Push only when the user asks, or when the task explicitly includes publishing. Never force-push or
+- Push only when the user asks, when the task explicitly includes publishing, or to open the pull
+  request for a branch the user has approved (Workflow at a glance, rule 2). Never force-push or
   rewrite a shared branch; never reset, rename or delete a branch without saying where its commits
   went.
+- **Nothing reaches `dev` or `main` by a direct push** — not a one-line fix, not docs, not a CI
+  tweak, not a change already tried on a real device. Every change lands as a merged pull request
+  from a `<type>/<slug>` branch. `ci.yml` runs on pull requests, pushes to `main` and manual
+  dispatch only, so a commit pushed straight to `dev` is checked by nothing: `c7cc18e2` went in
+  that way, and the emulator crash it caused showed up later as a 30-minute `device-test` hang on
+  an unrelated pull request.
 - Feature and fix branches merge into `dev` through a pull request. `dev` merges into `main` through
   a separate release pull request, once the accumulated test builds are good. Test branches are
   snapshots and are not PR'd.
 - Release flow: `feature/*` → `dev` → `test/A` → `test/B` (repeat) → `dev` → `main` → tag. A test
   build that finds a bug gets a `fix/*` branch into `dev`, then the next `test/N`; never patch the
   test branch and merge it back.
+- Before the release pull request merges, dispatch the Apple checks on `dev` and wait for them to
+  pass: `gh workflow run ios-test.yml --repo weishiair/nodyssey --ref dev -f platform=ios -f checks_only=true`
+  runs `:shared:macosArm64Test`, the simulator tests and an iOS compile without building a package.
+  Otherwise the tag's own `ios` job is the first thing to run them, after the Android release is
+  already public: `v1.4.0` and `v1.4.1` were both published with that job failing.
 - A pull request explains the problem and solution, links relevant issues, lists verification
   commands, and includes before/after screenshots for UI changes. Call out schema, dependency-lock,
   session, or scraping-selector changes explicitly.
+
+### Merge gate
+
+A pull request merges only when all of these hold:
+
+1. `build` and `device-test` are green on the pull request's **current head**. A pass on an earlier
+   head, a local run, or a sibling pull request does not count; after pushing to the branch, wait
+   for the new run.
+2. A cancelled or timed-out check is a failure until its log says otherwise. Rerun only when the log
+   shows an infrastructure cause — a dependency download error (`MavenArtifactFetcher`,
+   `Repository MavenRepo is disabled`), a runner that was never acquired, a system dialog such as
+   "Quickstep isn't responding" covering the app — and say in the pull request which job was rerun
+   and why. The same failure twice in a row is not infrastructure; reproduce it locally instead.
+3. A check GitHub cannot run (the macOS iOS job when no runner is acquired) is replaced by the same
+   Gradle tasks run on a Mac, with the commands and results pasted into the pull request, which also
+   says that the GitHub job did not run.
+4. If the base branch moved since CI ran and touched the same files or feature, merge the base into
+   the branch (never rebase a pushed branch) and let CI run again. A long-lived integration branch
+   such as `ios/native-experience` is refreshed from `dev` this way, through its own pull request,
+   before its pull request into `dev`.
+5. An agent merges only with the user's go-ahead for that pull request or batch, and says so before
+   merging anything into `dev` or `main`.
+
+Real-device testing complements CI; it never replaces it. When something on `dev` turns out broken,
+the fix goes through a `fix/*` pull request like any other change; to check `dev` itself, dispatch
+CI on it (`gh workflow run ci.yml --ref dev`).
 
 ## Security & Configuration
 

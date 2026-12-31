@@ -17,18 +17,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,8 +51,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
@@ -65,11 +64,16 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.nodyssey.data.diagnostics.formatMillis
+import io.github.nodyssey.data.dns.ConnectionFailure
 import io.github.nodyssey.data.dns.DnsResolution
+import io.github.nodyssey.data.dns.DnsSource
 import io.github.nodyssey.data.dns.DohConfigProblem
 import io.github.nodyssey.data.dns.DohProvider
 import io.github.nodyssey.data.dns.DohServer
 import io.github.nodyssey.data.dns.DohServerProblem
+import io.github.nodyssey.data.dns.EchStatus
+import io.github.nodyssey.data.dns.SmartRouteRegion
 import io.github.nodyssey.ui.account.AccountMessageSnackbar
 import io.github.nodyssey.ui.common.MediumButton
 import io.github.nodyssey.ui.common.PlazaSheet
@@ -97,6 +101,7 @@ import io.github.nodyssey.ui.resources.doh_move_down
 import io.github.nodyssey.ui.resources.doh_move_up
 import io.github.nodyssey.ui.resources.doh_no_server
 import io.github.nodyssey.ui.resources.doh_order_note
+import io.github.nodyssey.ui.resources.doh_paused_for_proxy
 import io.github.nodyssey.ui.resources.doh_provider_alidns
 import io.github.nodyssey.ui.resources.doh_provider_cloudflare
 import io.github.nodyssey.ui.resources.doh_provider_custom_hint
@@ -110,21 +115,63 @@ import io.github.nodyssey.ui.resources.doh_rank_first
 import io.github.nodyssey.ui.resources.doh_save
 import io.github.nodyssey.ui.resources.doh_server_add_title
 import io.github.nodyssey.ui.resources.doh_servers_title_ordered
+import io.github.nodyssey.ui.resources.doh_smart_route_hint
+import io.github.nodyssey.ui.resources.doh_smart_route_title
 import io.github.nodyssey.ui.resources.doh_test
+import io.github.nodyssey.ui.resources.doh_test_accepted
+import io.github.nodyssey.ui.resources.doh_test_addresses
+import io.github.nodyssey.ui.resources.doh_test_cache
+import io.github.nodyssey.ui.resources.doh_test_certificate_failed
+import io.github.nodyssey.ui.resources.doh_test_config
+import io.github.nodyssey.ui.resources.doh_test_config_failed
+import io.github.nodyssey.ui.resources.doh_test_dns_failed
+import io.github.nodyssey.ui.resources.doh_test_failed
 import io.github.nodyssey.ui.resources.doh_test_failure
+import io.github.nodyssey.ui.resources.doh_test_fallback
+import io.github.nodyssey.ui.resources.doh_test_handshake
+import io.github.nodyssey.ui.resources.doh_test_http_failed
+import io.github.nodyssey.ui.resources.doh_test_japan
+import io.github.nodyssey.ui.resources.doh_test_last
+import io.github.nodyssey.ui.resources.doh_test_missing
+import io.github.nodyssey.ui.resources.doh_test_not_established
+import io.github.nodyssey.ui.resources.doh_test_not_used
+import io.github.nodyssey.ui.resources.doh_test_received
+import io.github.nodyssey.ui.resources.doh_test_rejected
+import io.github.nodyssey.ui.resources.doh_test_resolved
 import io.github.nodyssey.ui.resources.doh_test_result
+import io.github.nodyssey.ui.resources.doh_test_route
+import io.github.nodyssey.ui.resources.doh_test_site
+import io.github.nodyssey.ui.resources.doh_test_system
+import io.github.nodyssey.ui.resources.doh_test_tcp_failed
+import io.github.nodyssey.ui.resources.doh_test_tls_failed
+import io.github.nodyssey.ui.resources.doh_test_unknown
+import io.github.nodyssey.ui.resources.doh_test_us_west
 import io.github.nodyssey.ui.resources.doh_title
 import io.github.nodyssey.ui.resources.doh_url_invalid
 import io.github.nodyssey.ui.resources.doh_url_label
 import io.github.nodyssey.ui.resources.doh_url_placeholder
 import io.github.nodyssey.ui.resources.doh_url_required
 import io.github.nodyssey.ui.resources.doh_webview_hint
+import io.github.nodyssey.ui.resources.network_check_dns
+import io.github.nodyssey.ui.resources.network_check_egress_failure_timeout
+import io.github.nodyssey.ui.resources.network_check_no
+import io.github.nodyssey.ui.resources.network_check_rerun
+import io.github.nodyssey.ui.resources.network_check_status_code
+import io.github.nodyssey.ui.resources.network_check_yes
+import io.github.nodyssey.ui.resources.network_web_compat_hint
+import io.github.nodyssey.ui.resources.network_web_compat_title
+import io.github.nodyssey.ui.resources.proxy_test_success
+import io.github.nodyssey.ui.resources.web_recovery_hint
+import io.github.nodyssey.ui.resources.web_recovery_title
+import io.github.plaza.core.TimeFormat
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.GroupedListItemSwitch
 import io.github.plaza.designsys.component.GroupedRow
 import io.github.plaza.designsys.component.InlineBanner
 import io.github.plaza.designsys.component.OneHandTopAppBar
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
+import io.github.plaza.designsys.component.PlazaSnackbarHost
 import io.github.plaza.designsys.component.SectionLabel
 import io.github.plaza.designsys.component.SectionNote
 import io.github.plaza.designsys.component.SectionNotes
@@ -157,10 +204,13 @@ fun DohSettingsRoute(
         snackbarHostState = snackbarHostState,
         onBack = onBack,
         onEnabledChange = viewModel::setEnabled,
+        onWebRecoveryChange = viewModel::setWebRecovery,
+        onWebCompatChange = viewModel::setWebCompat,
         onToggleServer = viewModel::toggleServer,
         onMoveServer = viewModel::moveServer,
         onOpenServer = viewModel::openServer,
         onAddServer = viewModel::addServer,
+        onSmartRouteChange = viewModel::setSmartRoute,
         onIncludeIPv6Change = viewModel::setIncludeIPv6,
         onFallbackChange = viewModel::setFallbackToSystem,
         onSave = viewModel::save,
@@ -213,19 +263,23 @@ fun DohSettingsScreen(
     onSave: () -> Unit,
     onTest: () -> Unit,
     modifier: Modifier = Modifier,
+    onWebRecoveryChange: (Boolean) -> Unit = {},
+    onWebCompatChange: (Boolean) -> Unit = {},
+    onSmartRouteChange: (Boolean) -> Unit = {},
 ) {
     val appBarState = rememberOneHandAppBarState()
     val ordered = state.capabilities.triesServersInOrder
+    val active = state.enabled && !state.pausedForProxy
     Scaffold(
         modifier = modifier.nestedScroll(appBarState.nestedScrollConnection),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { PlazaSnackbarHost(snackbarHostState) },
         topBar = {
             OneHandTopAppBar(
                 title = stringResource(Res.string.doh_title),
                 state = appBarState,
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(
+                        PlazaIcon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(Res.string.action_back),
                         )
@@ -247,13 +301,39 @@ fun DohSettingsScreen(
                 GroupedRow(
                     icon = PlazaIcons.Dns,
                     title = stringResource(Res.string.doh_master_title),
-                    subtitle = stringResource(Res.string.doh_master_hint),
+                    subtitle = stringResource(if (state.pausedForProxy) Res.string.doh_paused_for_proxy else Res.string.doh_master_hint),
                     first = true,
                     last = true,
-                    checked = state.enabled,
+                    enabled = !state.pausedForProxy,
+                    checked = active,
                     onCheckedChange = onEnabledChange,
-                    trailing = { GroupedListItemSwitch(checked = state.enabled) },
+                    trailing = { GroupedListItemSwitch(checked = active, enabled = !state.pausedForProxy) },
                 )
+            }
+
+            if (state.webAssistAvailable) {
+                SettingsGroup {
+                    GroupedRow(
+                        title = stringResource(Res.string.web_recovery_title),
+                        subtitle = stringResource(Res.string.web_recovery_hint),
+                        first = true,
+                        last = !state.webRecovery,
+                        checked = state.webRecovery,
+                        onCheckedChange = onWebRecoveryChange,
+                        trailing = { GroupedListItemSwitch(checked = state.webRecovery) },
+                    )
+                    if (state.webRecovery) {
+                        GroupedRow(
+                            title = stringResource(Res.string.network_web_compat_title),
+                            subtitle = stringResource(Res.string.network_web_compat_hint),
+                            first = false,
+                            last = true,
+                            checked = state.webCompat,
+                            onCheckedChange = onWebCompatChange,
+                            trailing = { GroupedListItemSwitch(checked = state.webCompat) },
+                        )
+                    }
+                }
             }
 
             // No alpha over the block: every control in it takes `enabled` and dims itself.
@@ -264,7 +344,7 @@ fun DohSettingsScreen(
                 DohServerList(
                     servers = state.servers,
                     ordered = ordered,
-                    enabled = state.enabled,
+                    enabled = active,
                     onToggle = onToggleServer,
                     onMove = onMoveServer,
                     onOpen = onOpenServer,
@@ -279,56 +359,58 @@ fun DohSettingsScreen(
                     )
                 }
 
-                // Both rows are about what the *resolver* can be asked, and on a platform where the
-                // system owns the resolver there is nobody to ask — so the row is absent rather than
-                // disabled. See [io.github.nodyssey.data.dns.DohCapabilities].
+                val canChooseRoute = state.toConfig().smartRouteEligible
                 val canChooseRecordTypes = state.capabilities.canChooseRecordTypes
                 val canFallBack = state.capabilities.canFallBackToSystem
-                if (canChooseRecordTypes || canFallBack) {
+                if (canChooseRoute || canChooseRecordTypes || canFallBack) {
                     SettingsGroup {
+                        if (canChooseRoute) {
+                            GroupedRow(
+                                title = stringResource(Res.string.doh_smart_route_title),
+                                subtitle = stringResource(Res.string.doh_smart_route_hint),
+                                first = true,
+                                last = !canChooseRecordTypes && !canFallBack,
+                                enabled = active,
+                                checked = state.smartRoute,
+                                onCheckedChange = onSmartRouteChange,
+                                trailing = { GroupedListItemSwitch(checked = state.smartRoute, enabled = active) },
+                            )
+                        }
                         if (canChooseRecordTypes) {
                             GroupedRow(
                                 title = stringResource(Res.string.doh_ipv6_title),
                                 subtitle = stringResource(Res.string.doh_ipv6_hint),
-                                first = true,
+                                first = !canChooseRoute,
                                 last = !canFallBack,
-                                enabled = state.enabled,
+                                enabled = active,
                                 checked = state.includeIPv6,
                                 onCheckedChange = onIncludeIPv6Change,
-                                trailing = { GroupedListItemSwitch(checked = state.includeIPv6, enabled = state.enabled) },
+                                trailing = { GroupedListItemSwitch(checked = state.includeIPv6, enabled = active) },
                             )
                         }
                         if (canFallBack) {
                             GroupedRow(
                                 title = stringResource(Res.string.doh_fallback_title),
                                 subtitle = stringResource(Res.string.doh_fallback_hint),
-                                first = !canChooseRecordTypes,
+                                first = !canChooseRoute && !canChooseRecordTypes,
                                 last = true,
-                                enabled = state.enabled,
+                                enabled = active,
                                 checked = state.fallbackToSystem,
                                 onCheckedChange = onFallbackChange,
                                 trailing = {
-                                    GroupedListItemSwitch(checked = state.fallbackToSystem, enabled = state.enabled)
+                                    GroupedListItemSwitch(checked = state.fallbackToSystem, enabled = active)
                                 },
                             )
                         }
                     }
                 }
 
-                // The answer itself — the addresses, so the reader can tell a real one from what
-                // their network said.
-                state.resolution?.let { resolution ->
-                    InlineBanner(
-                        text = stringResource(
-                            Res.string.doh_test_result,
-                            resolution.host,
-                            resolution.addresses.joinToString("、"),
-                            resolution.elapsedMillis.toString(),
-                        ),
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        icon = Icons.Default.CheckCircle,
-                        announce = true,
-                    )
+                state.testedAtMillis?.let { testedAt ->
+                    val lastTest = stringResource(Res.string.doh_test_last, TimeFormat.absolute(testedAt).substringAfter(' '))
+                    SectionLabel(listOfNotNull(lastTest, state.resolution?.host).joinToString(" · "))
+                }
+                state.resolution?.let { result ->
+                    ConnectionReport(result, canFallBack)
                 }
                 state.testFailure?.let { failure ->
                     InlineBanner(
@@ -338,10 +420,10 @@ fun DohSettingsScreen(
                     )
                 }
                 SettingsTestSaveButtons(
-                    testLabel = stringResource(Res.string.doh_test),
+                    testLabel = stringResource(if (state.testedAtMillis == null) Res.string.doh_test else Res.string.network_check_rerun),
                     saveLabel = stringResource(Res.string.doh_save),
                     testing = state.testing,
-                    enabled = state.enabled,
+                    enabled = active,
                     onTest = onTest,
                     onSave = onSave,
                 )
@@ -362,6 +444,85 @@ fun DohSettingsScreen(
             )
         }
     }
+}
+
+@Composable
+private fun ConnectionReport(result: DnsResolution, canFallBack: Boolean) {
+    val handshake = stringResource(
+        when (result.ech) {
+            EchStatus.ACCEPTED -> Res.string.doh_test_accepted
+            EchStatus.NOT_USED -> Res.string.doh_test_not_used
+            EchStatus.REJECTED -> Res.string.doh_test_rejected
+            EchStatus.NOT_ESTABLISHED -> Res.string.doh_test_not_established
+            EchStatus.UNKNOWN -> Res.string.doh_test_unknown
+        },
+    )
+    val source = when (result.source) {
+        DnsSource.DOH -> when {
+            result.cached -> stringResource(Res.string.doh_test_cache)
+            result.addresses.isNotEmpty() || result.echConfig != null -> stringResource(Res.string.doh_test_resolved)
+            else -> "DoH"
+        }
+
+        DnsSource.SYSTEM_FALLBACK, DnsSource.SYSTEM -> stringResource(Res.string.doh_test_system)
+
+        DnsSource.UNKNOWN -> stringResource(Res.string.doh_test_unknown)
+    }
+    val lines = buildList {
+        add(CheckLine(stringResource(Res.string.doh_test_handshake), handshake, alert = true))
+        add(
+            CheckLine(
+                stringResource(Res.string.doh_test_site),
+                stringResource(Res.string.doh_test_result, result.siteResult(), formatMillis(result.elapsedMillis)),
+                alert = result.failure != null,
+            ),
+        )
+        val lookup = result.dnsMillis?.let { stringResource(Res.string.doh_test_result, source, formatMillis(it)) }
+        add(CheckLine(stringResource(Res.string.network_check_dns), lookup ?: source))
+        if (canFallBack && result.source != DnsSource.UNKNOWN) {
+            val fallback = result.source == DnsSource.SYSTEM_FALLBACK
+            val value = stringResource(if (fallback) Res.string.network_check_yes else Res.string.network_check_no)
+            add(CheckLine(stringResource(Res.string.doh_test_fallback), value, alert = fallback))
+        }
+        result.provider?.let { add(CheckLine(stringResource(Res.string.doh_provider_title), dohProviderLabel(it))) }
+        result.route?.let { region ->
+            val route = stringResource(
+                when (region) {
+                    SmartRouteRegion.JAPAN -> Res.string.doh_test_japan
+                    SmartRouteRegion.US_WEST -> Res.string.doh_test_us_west
+                },
+            )
+            add(CheckLine(stringResource(Res.string.doh_test_route), route))
+        }
+        result.echConfig?.let { received ->
+            val config = stringResource(if (received) Res.string.doh_test_received else Res.string.doh_test_missing)
+            add(CheckLine(stringResource(Res.string.doh_test_config), config))
+        }
+        if (result.addresses.isNotEmpty()) {
+            add(CheckLine(stringResource(Res.string.doh_test_addresses), result.addresses.joinToString("\n")))
+        }
+    }
+    SettingsGroup(modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+        lines.forEachIndexed { index, line -> CheckLineRow(line, first = index == 0) }
+    }
+}
+
+@Composable
+private fun DnsResolution.siteResult(): String {
+    httpCode?.let { return stringResource(Res.string.network_check_status_code, it) }
+    return stringResource(
+        when (failure) {
+            ConnectionFailure.DNS -> Res.string.doh_test_dns_failed
+            ConnectionFailure.ECH_CONFIG -> Res.string.doh_test_config_failed
+            ConnectionFailure.TCP -> Res.string.doh_test_tcp_failed
+            ConnectionFailure.TLS -> Res.string.doh_test_tls_failed
+            ConnectionFailure.CERTIFICATE -> Res.string.doh_test_certificate_failed
+            ConnectionFailure.HTTP -> Res.string.doh_test_http_failed
+            ConnectionFailure.TIMEOUT -> Res.string.network_check_egress_failure_timeout
+            ConnectionFailure.OTHER -> Res.string.doh_test_failed
+            null -> Res.string.proxy_test_success
+        },
+    )
 }
 
 /**
@@ -589,7 +750,7 @@ private fun DohServerRow(
 @Composable
 private fun DragHandle(modifier: Modifier = Modifier) {
     Box(modifier = modifier.size(width = 40.dp, height = 48.dp), contentAlignment = Alignment.Center) {
-        Icon(
+        PlazaIcon(
             imageVector = PlazaIcons.DragHandle,
             contentDescription = stringResource(Res.string.doh_drag_handle),
             modifier = Modifier.size(20.dp),
@@ -722,10 +883,18 @@ private fun DohSettingsPreview() {
         DohSettingsScreen(
             state = DohSettingsUiState(
                 enabled = true,
+                testedAtMillis = 1_797_316_328_000,
                 resolution = DnsResolution(
                     host = "www.nodeseek.com",
                     addresses = listOf("104.21.32.1", "172.67.140.1"),
-                    elapsedMillis = 86,
+                    elapsedMillis = 213,
+                    source = DnsSource.DOH,
+                    ech = EchStatus.ACCEPTED,
+                    provider = DohProvider.WEISHIAIR,
+                    route = SmartRouteRegion.JAPAN,
+                    echConfig = true,
+                    httpCode = 200,
+                    dnsMillis = 86,
                 ),
             ),
             snackbarHostState = remember { SnackbarHostState() },

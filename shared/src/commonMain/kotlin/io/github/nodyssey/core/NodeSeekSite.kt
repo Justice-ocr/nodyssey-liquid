@@ -103,6 +103,9 @@ object NodeSeekSite {
                 levelRequired = Selectors.LEVEL_REQUIRED_MARKERS,
                 privatePost = Selectors.PRIVATE_POST_MARKERS,
                 rateLimit = Selectors.RATE_LIMIT_MARKERS,
+                siteSecurityCheck = Selectors.SITE_SECURITY_CHECK_MARKERS,
+                siteSecurityCheckGeneric = Selectors.SITE_SECURITY_CHECK_GENERIC_MARKERS,
+                siteSecurityCheckSummary = Selectors.SITE_SECURITY_CHECK_SUMMARIES,
             ),
         )
 
@@ -319,6 +322,35 @@ object NodeSeekSite {
 
     /** The directory half of [stickerUrl], which is also how a sticker is told from a photograph. */
     const val STICKER_PATH = "/static/image/sticker/"
+
+    private val FLUENT_STICKER_VIDEO = Regex("""${STICKER_PATH}emoji/([0-9]+)\.(?:webm|mov)""")
+
+    /** The path of an absolute URL on the active site. */
+    internal fun ownSitePath(url: String): String? = parseOwnSiteUrl(url)?.path
+
+    /**
+     * Whether [url] is one of this site's JSON endpoints rather than a page a person can read.
+     *
+     * A security-check refusal carries the address that was refused, and for a data refresh that
+     * address is `/api/…` — opening it in a browser hands the reader a JSON blob or a blank page,
+     * so callers fall back to the readable page instead.
+     */
+    fun isApiUrl(url: String): Boolean = ownSitePath(url)?.startsWith("/api/") == true
+
+    /** The Fluent picker uses the PNG with the same numeric ID as the post's video sticker. */
+    internal fun fluentStickerPreviewUrl(path: String): String? {
+        val code = FLUENT_STICKER_VIDEO.matchEntire(path)?.groupValues?.get(1) ?: return null
+        return stickerUrl(group = "emoji", code = code, extension = "png")
+    }
+
+    private val fluentStickerPng = Regex("""${STICKER_PATH}emoji/[0-9]+\.png""")
+
+    fun fluentStickerAnimatedMovUrl(url: String): String? {
+        val parsed = parseOwnSiteUrl(url) ?: return null
+        val path = parsed.path?.takeIf(fluentStickerPng::matches) ?: return null
+        val port = if (parsed.port >= 0) ":${parsed.port}" else ""
+        return "${parsed.scheme}://${parsed.host}$port${path.removeSuffix(".png")}.mov"
+    }
 
     /**
      * Whether a URL points at one of the site's own stickers.
@@ -565,11 +597,11 @@ object NodeSeekSite {
      * or post link typed before the site enforced HTTPS survives as a literal `http://` anchor and
      * must still resolve internally instead of falling through to the browser.
      */
-    private fun isOwnSiteUrl(url: String): Boolean =
-        parseWebUrl(url)?.let { parsed ->
+    private fun parseOwnSiteUrl(url: String): WebUrl? =
+        parseWebUrl(url)?.takeIf { parsed ->
             (parsed.scheme == "https" || parsed.scheme == "http") &&
                 parsed.host?.lowercase() in OWN_SITE_HOSTS
-        } == true
+        }
 
     /** Ordinary links leave the app and are accepted only when they are normal web URLs. */
     fun isExternalWebUrl(url: String): Boolean =
@@ -629,10 +661,11 @@ object NodeSeekSite {
     private val TELEGRAM_OAUTH_HOSTS = setOf("oauth.telegram.org")
 
     /** Extracts the post id (and page, when present) from `/post-703863-2`. */
-    fun parsePostRoute(href: String?): PostRoute? {
-        val match = POST_PATH.find(href.orEmpty()) ?: return null
-        val id = match.groupValues[1].toLongOrNull() ?: return null
-        val page = match.groupValues[2].toIntOrNull() ?: 1
+    fun parsePostRoute(href: String?): PostRoute? = POST_PATH.find(href.orEmpty())?.toPostRoute()
+
+    private fun MatchResult.toPostRoute(): PostRoute? {
+        val id = groupValues[1].toLongOrNull() ?: return null
+        val page = groupValues[2].toIntOrNull() ?: 1
         return PostRoute(id, page)
     }
 
@@ -643,7 +676,7 @@ object NodeSeekSite {
 
     /** A link into the site that the app can open on a screen of its own. */
     sealed interface InternalRoute {
-        data class Post(val postId: Long, val page: Int) : InternalRoute
+        data class Post(val postId: Long, val page: Int, val floor: String? = null) : InternalRoute
         data class Space(val uid: Long) : InternalRoute
 
         /** An `@mention` links `/member?t=<name>`, so only the name is known until it is resolved. */
@@ -674,10 +707,13 @@ object NodeSeekSite {
 
     /** Classifies a clicked link: an in-app destination when it is one of ours, null for the browser. */
     fun parseInternalRoute(url: String): InternalRoute? {
-        if (!isOwnSiteUrl(url)) return null
+        val parsed = parseOwnSiteUrl(url) ?: return null
         val unwrapped = unwrapJumpUrl(url)
         if (unwrapped != url) return parseInternalRoute(unwrapped)
-        parsePostRoute(url)?.let { return InternalRoute.Post(it.postId, it.page) }
+        POST_PATH.matchEntire(parsed.path.orEmpty().trimEnd('/'))?.toPostRoute()?.let {
+            val floor = parseFloorHash(parsed.fragment)?.takeIf { number -> number >= 0 }?.let { number -> "#$number" }
+            return InternalRoute.Post(it.postId, it.page, floor)
+        }
         parseUid(url)?.let { return InternalRoute.Space(it) }
         parseMemberName(url)?.let { return InternalRoute.Member(it) }
         return parseNotificationRoute(url)

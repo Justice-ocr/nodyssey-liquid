@@ -9,8 +9,12 @@ import io.github.nodyssey.ui.compare.ReportCompareViewModel
 import io.github.nodyssey.ui.login.WebViewGoal
 import io.github.nodyssey.ui.lottery.LotteryRoute
 import io.github.nodyssey.ui.lottery.LotteryViewModel
+import io.github.nodyssey.ui.mail.MailComposeRoute
+import io.github.nodyssey.ui.mail.MailComposeViewModel
 import io.github.nodyssey.ui.mail.MailDetailRoute
 import io.github.nodyssey.ui.mail.MailDetailViewModel
+import io.github.nodyssey.ui.mail.MailDraftsRoute
+import io.github.nodyssey.ui.mail.MailDraftsViewModel
 import io.github.nodyssey.ui.mail.MailInboxRoute
 import io.github.nodyssey.ui.mail.MailInboxViewModel
 import io.github.nodyssey.ui.tools.AwardRoute
@@ -20,8 +24,17 @@ import io.github.nodyssey.ui.tools.InviteRoute
 import io.github.nodyssey.ui.tools.InviteViewModel
 import io.github.nodyssey.ui.tools.LuckyRoute
 import io.github.nodyssey.ui.tools.LuckyViewModel
+import io.github.nodyssey.ui.tools.ProbeNodeRoute
+import io.github.nodyssey.ui.tools.ProbeRoute
+import io.github.nodyssey.ui.tools.ProbeViewModel
 import io.github.nodyssey.ui.tools.RulingRoute
 import io.github.nodyssey.ui.tools.RulingViewModel
+import io.github.nodyssey.ui.tools.VpsCalculatorRoute
+import io.github.nodyssey.ui.tools.VpsCalculatorViewModel
+import io.github.nodyssey.ui.tools.VpsValuationRoute
+import io.github.nodyssey.ui.tools.VpsValuationViewModel
+import io.github.nodyssey.ui.tools.vpsValuationViewModelFactory
+import io.github.nodyssey.ui.viewer.rememberImageGallerySaver
 
 /**
  * 社区工具 and the boards behind it: 加精, 抽奖, 邀请, 仲裁, 测评对比, and 关于社区.
@@ -42,7 +55,53 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
             onReportCompare = { backStack.add(ReportCompareKey) },
             onAboutCommunity = { backStack.add(AboutCommunityKey) },
             onMail = { backStack.add(MailInboxKey) },
+            onVpsValuation = if (container.exchangeRateRepository != null) ({ backStack.add(VpsValuationKey) }) else null,
+            onVpsCalculator = if (container.vpsCalculatorRepository != null) ({ backStack.add(VpsCalculatorKey) }) else null,
+            onProbe = if (container.probeRepository != null) ({ backStack.add(ServerProbeKey) }) else null,
         )
+    }
+
+    entry<VpsValuationKey> {
+        container.exchangeRateRepository?.let { repository ->
+            val viewModel: VpsValuationViewModel = viewModel(factory = vpsValuationViewModelFactory(repository))
+            VpsValuationRoute(viewModel = viewModel, onBack = { backStack.removeLastOrNull() })
+        }
+    }
+
+    entry<VpsCalculatorKey> {
+        val repository = container.vpsCalculatorRepository
+        if (repository != null) {
+            val saver = rememberImageGallerySaver(container.dispatchers)
+            VpsCalculatorRoute(
+                viewModel = viewModel(factory = VpsCalculatorViewModel.factory(container)),
+                saveImage = { bitmap -> saver.save(bitmap, "vps-calculator-${container.clock.nowMillis()}.png") },
+                onBack = { backStack.removeLastOrNull() },
+            )
+        }
+    }
+
+    entry<ServerProbeKey> {
+        container.probeRepository?.let { repository ->
+            ProbeRoute(
+                viewModel = viewModel(factory = ProbeViewModel.factory(repository)),
+                turnstileEnabled = container.probeTurnstileEnabled,
+                userAgent = container.userAgent,
+                onBack = { backStack.removeLastOrNull() },
+                onOpenNode = { panelId, nodeId -> backStack.add(ServerProbeNodeKey(panelId, nodeId)) },
+            )
+        }
+    }
+
+    entry<ServerProbeNodeKey> { key ->
+        container.probeRepository?.let { repository ->
+            ProbeNodeRoute(
+                viewModel = viewModel(factory = ProbeViewModel.factory(repository)),
+                panelId = key.panelId,
+                nodeId = key.nodeId,
+                turnstileUserAgent = container.userAgent.takeIf { container.probeTurnstileEnabled },
+                onBack = { backStack.removeLastOrNull() },
+            )
+        }
     }
 
     entry<MailInboxKey> { key ->
@@ -53,9 +112,34 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
             onOpenMail = { mail ->
                 backStack.openFromList(key, MailDetailKey(mail.mailboxId, mail.id), isListDetailExpanded())
             },
+            onCompose = { generation, mailboxId -> backStack.add(MailComposeKey(generation, mailboxId)) },
+            onOpenDrafts = { generation -> backStack.add(MailDraftsKey(generation)) },
             onOpenWebsite = openExternalUrl,
             session = container.sessionRepository,
             userAgent = container.userAgent,
+        )
+    }
+
+    entry<MailComposeKey> { key ->
+        val viewModel: MailComposeViewModel =
+            viewModel(factory = MailComposeViewModel.factory(container, key.generation, key.mailboxId, key.draftId))
+        MailComposeRoute(
+            viewModel = viewModel,
+            onClose = { backStack.removeLastOrNull() },
+            onOpenDrafts = { backStack.add(MailDraftsKey(key.generation)) },
+        )
+    }
+
+    entry<MailDraftsKey> { key ->
+        val viewModel: MailDraftsViewModel = viewModel(factory = MailDraftsViewModel.factory(container.mailRepository, key.generation))
+        MailDraftsRoute(
+            viewModel = viewModel,
+            onBack = { backStack.removeLastOrNull() },
+            onOpen = { id ->
+                backStack.removeLastOrNull()
+                if (backStack.lastOrNull() is MailComposeKey) backStack.removeLastOrNull()
+                backStack.add(MailComposeKey(key.generation, null, id))
+            },
         )
     }
 
@@ -87,10 +171,12 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
             viewModel = viewModel,
             onBack = { backStack.removeLastOrNull() },
             onPostClick = { backStack.add(PostDetailKey(it)) },
-            // 加精 asks for a web view in one place only — the error state — so this is a
-            // challenge to be cleared rather than a page to be browsed, and `openWebUrl`'s
-            // MANAGE would have left it open with nothing saying the errand was finished.
-            onOpenBrowser = { url ->
+            // Reading and verifying split here: the page itself is read in MANAGE like every
+            // other screen, while a challenge is solved in CHALLENGE — MANAGE waits for no
+            // cookie, so it would have left the wall open with nothing saying the errand was
+            // finished.
+            onOpenBrowser = openWebUrl,
+            onVerify = { url ->
                 backStack.add(WebKey(url, siteTitle, WebViewGoal.CHALLENGE))
             },
             onSignIn = { backStack.add(SignInKey) },
@@ -136,7 +222,7 @@ internal fun EntryProviderScope<NavKey>.toolsEntries(nav: StackEntryScope) = wit
             viewModel = viewModel,
             onBack = { backStack.removeLastOrNull() },
             onPostClick = { postId, floor ->
-                backStack.add(PostDetailKey(postId, floor = floor?.toString()))
+                backStack.add(PostDetailKey(postId, floor = floor?.let { "#$it" }))
             },
             onUserClick = openSpace,
             onOpenBrowser = openWebUrl,

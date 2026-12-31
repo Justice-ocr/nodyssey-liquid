@@ -1,6 +1,10 @@
 package io.github.nodyssey
 
+import androidx.compose.material3.adaptive.layout.PaneScaffoldDirective
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.IntRect
 import androidx.navigation3.runtime.NavKey
+import io.github.nodyssey.data.settings.PadLayoutMode
 import io.github.nodyssey.ui.login.WebViewGoal
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -70,7 +74,17 @@ class PaneRoleTest {
     @Test
     fun `the thread beside the feed has nothing to go back to`() {
         val thread = PostDetailKey(1)
-        assertTrue(listOf(PostListKey, thread).sitsBesideList(thread))
+        assertTrue(listOf(PostListKey, thread).hidesDetailBackButton(thread))
+    }
+
+    @Test
+    fun `the first iPad detail can close a split opened from a tab root`() {
+        val thread = PostDetailKey(1)
+        val message = MessageThreadKey(2, "reader")
+
+        assertFalse(listOf(PostListKey, thread).hidesDetailBackButton(thread, isIosPad = true))
+        assertFalse(listOf(NotificationsKey, message).hidesDetailBackButton(message, isIosPad = true))
+        assertTrue(listOf(PostListKey, SearchKey(), thread).hidesDetailBackButton(thread, isIosPad = true))
     }
 
     /** It covers the first thread in the same half of the window, so it keeps its arrow. */
@@ -79,14 +93,14 @@ class PaneRoleTest {
         val first = PostDetailKey(1)
         val second = PostDetailKey(2)
         val stack = listOf(PostListKey, first, second)
-        assertTrue(stack.sitsBesideList(first))
-        assertFalse(stack.sitsBesideList(second))
+        assertTrue(stack.hidesDetailBackButton(first))
+        assertFalse(stack.hidesDetailBackButton(second))
     }
 
     @Test
     fun `a thread from tracked threads is not beside a list`() {
         val thread = PostDetailKey(1)
-        assertFalse(listOf(ProfileKey, TrackedThreadsKey, thread).sitsBesideList(thread))
+        assertFalse(listOf(ProfileKey, TrackedThreadsKey, thread).hidesDetailBackButton(thread))
     }
 
     @Test
@@ -132,7 +146,7 @@ class PaneRoleTest {
     fun `my own lists of threads sit beside what they open`() {
         listOf(MyTopicsKey, MyCommentsKey, BookmarksKey, ReadHistoryKey).forEach { list ->
             val thread = PostDetailKey(1)
-            assertTrue(listOf(ProfileKey, list, thread).sitsBesideList(thread))
+            assertTrue(listOf(ProfileKey, list, thread).hidesDetailBackButton(thread))
         }
     }
 
@@ -159,6 +173,43 @@ class PaneRoleTest {
         val stack = mutableListOf<NavKey>(PostListKey, thread, list, PostDetailKey(2))
         stack.closeList(list)
         assertEquals(listOf<NavKey>(PostListKey, thread), stack)
+    }
+
+    @Test
+    fun `portrait wide tablets stay single-pane regardless of pad layout mode`() {
+        val wide = PaneScaffoldDirective.Default.copy(maxHorizontalPartitions = 2)
+
+        assertEquals(1, resolvePaneDirective(wide, isLandscape = false, PadLayoutMode.SPLIT).maxHorizontalPartitions)
+        assertEquals(1, resolvePaneDirective(wide, isLandscape = false, PadLayoutMode.SINGLE).maxHorizontalPartitions)
+        assertEquals(2, resolvePaneDirective(wide, isLandscape = true, PadLayoutMode.SPLIT).maxHorizontalPartitions)
+        assertEquals(1, resolvePaneDirective(wide, isLandscape = true, PadLayoutMode.SINGLE).maxHorizontalPartitions)
+    }
+
+    @Test
+    fun `single-page mode preserves hinge exclusion bounds and avoids the physical gap`() {
+        val hinge = listOf(Rect(left = 540f, top = 0f, right = 560f, bottom = 1000f))
+        val hingedWide = PaneScaffoldDirective.Default.copy(maxHorizontalPartitions = 2, excludedBounds = hinge)
+
+        assertEquals(2, resolvePaneDirective(hingedWide, isLandscape = false, PadLayoutMode.SPLIT).maxHorizontalPartitions)
+        val hingedSingle = resolvePaneDirective(hingedWide, isLandscape = true, PadLayoutMode.SINGLE)
+        assertEquals(1, hingedSingle.maxHorizontalPartitions)
+        assertEquals(hinge, hingedSingle.excludedBounds)
+
+        // Centered vertical hinge splits 1100px into [0..540) and [560..1100); single pane takes [0..540).
+        assertEquals(
+            IntRect(0, 0, 540, 1000),
+            singlePanePartitionBounds(1100, 1000, listOf(IntRect(540, 0, 560, 1000))),
+        )
+        // Hinge flush with the leading edge shifts the single pane to the trailing screen.
+        assertEquals(
+            IntRect(20, 0, 560, 1000),
+            singlePanePartitionBounds(560, 1000, listOf(IntRect(0, 0, 20, 1000))),
+        )
+        // A hinge outside the container leaves the container untouched.
+        assertEquals(
+            IntRect(0, 0, 540, 1000),
+            singlePanePartitionBounds(540, 1000, listOf(IntRect(540, 0, 560, 1000))),
+        )
     }
 
     @Test

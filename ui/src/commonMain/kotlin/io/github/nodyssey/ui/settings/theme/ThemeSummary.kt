@@ -18,12 +18,14 @@ import io.github.nodyssey.data.settings.PaletteStyle
 import io.github.nodyssey.data.settings.UserSettings
 import io.github.nodyssey.ui.resources.Res
 import io.github.nodyssey.ui.resources.settings_color_source_wallpaper
+import io.github.nodyssey.ui.resources.settings_frosted_glass
 import io.github.nodyssey.ui.resources.settings_palette_style_expressive
 import io.github.nodyssey.ui.resources.settings_palette_style_monochrome
 import io.github.nodyssey.ui.resources.settings_palette_style_neutral
 import io.github.nodyssey.ui.resources.settings_palette_style_soft
 import io.github.nodyssey.ui.resources.settings_palette_style_vibrant
 import io.github.nodyssey.ui.settings.DISABLED_ALPHA
+import io.github.plaza.designsys.theme.frostedGlassConfigurable
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -52,8 +54,17 @@ fun themeSummary(settings: UserSettings): String {
                     ?.takeIf { it.isNotBlank() }
                     ?: Color(settings.seedColor).toHexString()
         }
-    if (activePreset(settings)?.hasFixedColors == true) return colour
-    return colour + " · " + stringResource(paletteStyleLabel(settings.paletteStyle))
+    val base =
+        if (activePreset(settings)?.hasFixedColors == true) {
+            colour
+        } else {
+            colour + " · " + stringResource(paletteStyleLabel(settings.paletteStyle))
+        }
+    return if (frostedGlassConfigurable && settings.effectiveFrostedGlass && !settings.einkMode) {
+        base + " · " + stringResource(Res.string.settings_frosted_glass)
+    } else {
+        base
+    }
 }
 
 /** The five 色彩风格 in the order the picker offers them. */

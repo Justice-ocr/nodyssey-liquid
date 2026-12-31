@@ -84,6 +84,16 @@ internal fun Context.commentComposerDataStore(site: Site): DataStore<Preferences
     Site.DEEPFLOOD -> deepFloodCommentComposerDataStore
 }
 
+internal val Context.vpsCalculatorDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "vps-calculator",
+)
+
+internal val Context.probeDataStore: DataStore<Preferences> by preferencesDataStore(name = "server-probes")
+
+internal val Context.probeCredentialsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "server-probe-credentials",
+)
+
 internal val Context.offlineDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "offline",
 )

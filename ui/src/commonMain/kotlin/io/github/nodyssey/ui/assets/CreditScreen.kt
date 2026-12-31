@@ -10,11 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -42,7 +38,6 @@ import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.postlist.toSiteError
 import io.github.nodyssey.ui.resources.Res
-import io.github.nodyssey.ui.resources.action_back
 import io.github.nodyssey.ui.resources.credit_balance
 import io.github.nodyssey.ui.resources.credit_column_change
 import io.github.nodyssey.ui.resources.credit_column_total
@@ -52,10 +47,10 @@ import io.github.nodyssey.ui.resources.credit_unit_level
 import io.github.plaza.core.TimeFormat
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.core.net.SiteException
+import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.LayerCard
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
-import io.github.plaza.designsys.component.OneHandTopAppBar
 import io.github.plaza.designsys.component.SectionLabel
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
 import io.github.plaza.designsys.theme.PlazaTheme
@@ -71,6 +66,8 @@ fun CreditRoute(
     viewModel: CreditViewModel,
     onBack: () -> Unit,
     onOpenBrowser: (String) -> Unit,
+    /** The verifying web view — a challenge is solved here, a security check is only read above. */
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -85,6 +82,7 @@ fun CreditRoute(
             // retrying only the list would leave a stale "—" over freshly loaded rows.
         },
         onOpenBrowser = onOpenBrowser,
+        onVerify = onVerify,
         onSignIn = onSignIn,
         modifier = modifier,
     )
@@ -106,6 +104,8 @@ fun CreditScreen(
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onOpenBrowser: (String) -> Unit,
+    /** The verifying web view — a challenge is solved here, a security check is only read. */
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -117,17 +117,10 @@ fun CreditScreen(
     Scaffold(
         modifier = modifier.nestedScroll(appBarState.nestedScrollConnection),
         topBar = {
-            OneHandTopAppBar(
+            AdaptiveTopBar(
                 title = stringResource(Res.string.credit_title),
                 state = appBarState,
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(Res.string.action_back),
-                        )
-                    }
-                },
+                onBack = onBack,
             )
         },
     ) { padding ->
@@ -136,6 +129,7 @@ fun CreditScreen(
             rows = rows,
             onRetry = onRetry,
             onOpenBrowser = onOpenBrowser,
+            onVerify = onVerify,
             onSignIn = onSignIn,
             modifier =
             Modifier
@@ -190,6 +184,7 @@ private fun CreditLedger(
     rows: LazyPagingItems<CreditEntry>,
     onRetry: () -> Unit,
     onOpenBrowser: (String) -> Unit,
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -210,17 +205,18 @@ private fun CreditLedger(
                             onRetry()
                             rows.retry()
                         },
-                        // Named rather than left to [SiteErrorState]'s fallback. This screen asks for a
-                        // web view in one place only, so the two are the same closure — and a challenge
-                        // reaching it by fallback is exactly how other screens ended up handing one to a
-                        // plain reading view without anything in the code saying so.
+                        // The two browsers are not the same errand: a security check is *read*
+                        // here in the plain reading view, while a challenge is solved in the
+                        // verifying one — MANAGE waits for no cookie, so it would sit there after
+                        // the wall came down and leave the reader to work out they were done.
                         onOpenBrowser = {
                             onOpenBrowser(
                                 refresh.error.toSiteError()
                                     .webViewUrl(NodeSeekSite.BASE_URL + NodeSeekSite.CREDIT_PATH),
                             )
                         },
-                        onVerify = onOpenBrowser,
+                        onVerify = onVerify,
+                        readablePageUrl = NodeSeekSite.BASE_URL + NodeSeekSite.CREDIT_PATH,
                         onSignIn = onSignIn,
                         modifier = stateModifier,
                     )
@@ -338,6 +334,7 @@ private fun CreditPreview() {
             onBack = {},
             onRetry = {},
             onOpenBrowser = {},
+            onVerify = {},
             onSignIn = {},
         )
     }
@@ -353,6 +350,7 @@ private fun CreditDarkPreview() {
             onBack = {},
             onRetry = {},
             onOpenBrowser = {},
+            onVerify = {},
             onSignIn = {},
         )
     }
@@ -378,6 +376,7 @@ private fun CreditSignInPreview() {
             onBack = {},
             onRetry = {},
             onOpenBrowser = {},
+            onVerify = {},
             onSignIn = {},
         )
     }

@@ -3,6 +3,7 @@ package io.github.plaza.designsys.richtext
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -31,12 +32,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -56,7 +58,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -79,40 +84,46 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.isUnspecified
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
+import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import io.github.plaza.core.richtext.InlineNode
 import io.github.plaza.core.richtext.InlineStyle
 import io.github.plaza.core.richtext.RichNode
 import io.github.plaza.designsys.component.ImageFallback
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.SkippedImagePlaceholder
 import io.github.plaza.designsys.component.SpecTable
+import io.github.plaza.designsys.component.SpecTableLayout
 import io.github.plaza.designsys.component.WrapCell
 import io.github.plaza.designsys.component.WrapCellImage
 import io.github.plaza.designsys.component.WrapTable
 import io.github.plaza.designsys.component.asSpecTable
 import io.github.plaza.designsys.component.imageLoadFailureText
-import io.github.plaza.designsys.component.prefetchLinksOnPress
 import io.github.plaza.designsys.component.rememberClipboardCopy
 import io.github.plaza.designsys.component.rememberTerminalText
-import io.github.plaza.designsys.component.specTableFits
 import io.github.plaza.designsys.component.terminalFontFamily
 import io.github.plaza.designsys.component.terminalGround
 import io.github.plaza.designsys.component.terminalInk
 import io.github.plaza.designsys.editor.previousGraphemeBoundary
+import io.github.plaza.designsys.image.AnimatedAsyncImage
+import io.github.plaza.designsys.image.FrameAwareImage
 import io.github.plaza.designsys.image.ImageLoadFailure
 import io.github.plaza.designsys.image.ImagesDeferredException
 import io.github.plaza.designsys.image.allowMeteredImage
 import io.github.plaza.designsys.image.diagnoseImageFailure
+import io.github.plaza.designsys.image.naturalSize
+import io.github.plaza.designsys.image.platformDefersBlockImages
+import io.github.plaza.designsys.image.rememberAnimatedPainter
 import io.github.plaza.designsys.resources.Res
 import io.github.plaza.designsys.resources.richtext_action_copy
 import io.github.plaza.designsys.resources.richtext_action_open_in_browser
@@ -150,6 +161,30 @@ import coil3.size.Size as CoilSize
  * tap-only.
  */
 val LocalImageLongPress = staticCompositionLocalOf<((String) -> Unit)?> { null }
+
+/** Only scrolling readers opt in: an offscreen share card still needs all its images. */
+val LocalDeferBlockImages = staticCompositionLocalOf { false }
+
+/** Stop observing after the first visible pixel; scrolling back should not restart a request. */
+@Composable
+internal fun Modifier.deferImageUntilVisible(url: String): Modifier? {
+    if (!platformDefersBlockImages || !LocalDeferBlockImages.current) return null
+    var seen by remember(url) { mutableStateOf(false) }
+    if (seen) return null
+    return onVisibilityChanged(minFractionVisible = 0f) { visible ->
+        if (visible) seen = true
+    }
+}
+
+/** Optional typography for secondary rich content; the parsed markup and link actions stay intact. */
+@Immutable
+data class RichTextAppearance(
+    val linkColor: Color = Color.Unspecified,
+    val strongFontWeight: FontWeight = FontWeight.Bold,
+)
+
+/** Inherited by nested paragraphs, quotes, lists and tables, like the surrounding text style. */
+val LocalRichTextAppearance = staticCompositionLocalOf { RichTextAppearance() }
 
 /** A tap opens [url]; a long press goes to [LocalImageLongPress] when one is provided. */
 @Composable
@@ -223,6 +258,8 @@ fun RichContent(
      * bubbles while the plain ones did nothing was exactly the asymmetry that menu exists to end.
      */
     selectable: Boolean = true,
+    /** Lets a host with its own long-press actions handle a press on a link as well. */
+    onLinkLongClick: (() -> Unit)? = null,
 ) {
     // Reading upgrades happen here, at the display seam, so the same styles stay safe to reuse in
     // editors — see `TextStyle.asProse` for why an editor must never inherit them.
@@ -242,10 +279,12 @@ fun RichContent(
     }
     // The container is what a selection needs, so it goes away entirely rather than being told to
     // select nothing — `DisableSelection` inside one would still leave the gesture detector there.
-    if (selectable) {
-        RichSelectionContainer(modifier = modifier) { blocks(Modifier) }
-    } else {
-        blocks(modifier)
+    CompositionLocalProvider(LocalRichLinkLongClick provides onLinkLongClick) {
+        if (selectable) {
+            RichSelectionContainer(modifier = modifier) { blocks(Modifier) }
+        } else {
+            blocks(modifier)
+        }
     }
 }
 
@@ -347,6 +386,7 @@ private fun RichBlock(
     voteContent: @Composable (Long) -> Unit,
     codeBlockContent: @Composable (RichNode.CodeBlock) -> Unit,
     stardustContent: @Composable (RichNode.StardustReceive) -> Unit,
+    quoteDepth: Int = 0,
 ) {
     when (node) {
         is RichNode.VotePlaceholder -> voteContent(node.voteId)
@@ -391,15 +431,57 @@ private fun RichBlock(
 
         is RichNode.BlockImage -> BlockImage(node = node, onImageClick = onImageClick, onLinkClick = onLinkClick)
 
+        is RichNode.EmbeddedMedia -> EmbeddedMediaCard(node = node, onLinkClick = onLinkClick)
+
         is RichNode.CodeBlock -> codeBlockContent(node)
 
         is RichNode.Quote -> {
             val source = node.children.filterIsInstance<RichNode.Paragraph>()
                 .firstOrNull()?.inlines?.firstOrNull() as? InlineNode.QuoteRef
+            val eink = LocalEinkMode.current
+            val layers = LocalPlazaLayers.current
+            val scheme = MaterialTheme.colorScheme
+            val nested = quoteDepth > 0
+            val shape = RoundedCornerShape(if (nested) 8.dp else 10.dp)
+            val background =
+                when {
+                    eink -> layers.card
+                    nested -> lerp(layers.inset, scheme.surfaceContainerHighest, 0.55f)
+                    else -> layers.inset
+                }
+            val railColor =
+                when {
+                    eink -> scheme.onSurface
+                    nested -> scheme.primary.copy(alpha = 0.34f)
+                    else -> scheme.primary.copy(alpha = 0.45f)
+                }
+            val railWidth = if (nested) 2.dp else 2.5.dp
             Column(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                    .background(LocalPlazaLayers.current.inset).padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(background)
+                    .then(
+                        if (eink) {
+                            Modifier.border(1.dp, scheme.outlineVariant, shape)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .drawWithContent {
+                        drawContent()
+                        val widthPx = railWidth.toPx()
+                        val left = if (layoutDirection == LayoutDirection.Rtl) size.width - widthPx else 0f
+                        drawRect(color = railColor, topLeft = Offset(left, 0f), size = Size(widthPx, size.height))
+                    }
+                    .padding(
+                        start = if (nested) 11.dp else 13.dp,
+                        end = if (nested) 10.dp else 12.dp,
+                        top = if (nested) 8.dp else 10.dp,
+                        bottom = if (nested) 8.dp else 10.dp,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(if (nested) 4.dp else 6.dp),
             ) {
                 if (source != null) {
                     Row(
@@ -409,10 +491,10 @@ private fun RichBlock(
                         Text(
                             stringResource(Res.string.richtext_quote_source, source.name, source.floor.removePrefix("#")),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = scheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
-                        Icon(PlazaIcons.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        PlazaIcon(PlazaIcons.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp), tint = scheme.onSurfaceVariant)
                     }
                 }
                 node.children.forEach { child ->
@@ -432,11 +514,12 @@ private fun RichBlock(
                         textStyle =
                         textStyle.copy(
                             fontSize = textStyle.fontSize * 0.94f,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = scheme.onSurfaceVariant,
                         ),
                         voteContent = voteContent,
                         codeBlockContent = codeBlockContent,
                         stardustContent = stardustContent,
+                        quoteDepth = quoteDepth + 1,
                     )
                 }
             }
@@ -638,7 +721,7 @@ private fun FoldBlock(
                 modifier = Modifier.size(Sizes.minTouchTarget),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
+                PlazaIcon(
                     imageVector = Icons.Default.KeyboardArrowDown,
                     contentDescription =
                     stringResource(
@@ -702,6 +785,11 @@ private fun BlockImage(
     onLinkClick: (String) -> Unit,
 ) {
     var naturalSize by remember(node.url) { mutableStateOf(NaturalImageSizes[node.url]) }
+    val deferred = Modifier.deferImageUntilVisible(node.url)
+    if (deferred != null && naturalSize == null) {
+        Spacer(deferred.fillMaxWidth().height(INLINE_IMAGE_LOADING_HEIGHT))
+        return
+    }
     var allowMetered by remember(node.url) { mutableStateOf(false) }
     var retryToken by remember(node.url) { mutableIntStateOf(0) }
     var phase by remember(node.url, allowMetered, retryToken) {
@@ -747,6 +835,10 @@ private fun BlockImage(
         // the image will take, so nothing below it moves when it arrives; a first-ever load has
         // nothing to go on and falls back to a spinner-sized band.
         val pendingHeight = displayHeight?.coerceAtMost(Sizes.maxInlineImageHeight) ?: INLINE_IMAGE_LOADING_HEIGHT
+        if (deferred != null) {
+            Spacer(deferred.width(displayWidth).height(pendingHeight))
+            return@BoxWithConstraints
+        }
         val density = LocalDensity.current
         val request =
             remember(node.url, allowMetered, retryToken, natural, displayWidth, density) {
@@ -782,7 +874,7 @@ private fun BlockImage(
                 .imageClicks(node.url, onImageClick),
         ) {
             key(request) {
-                AsyncImage(
+                AnimatedAsyncImage(
                     model = request,
                     contentDescription = node.alt,
                     contentScale = ContentScale.FillWidth,
@@ -929,7 +1021,7 @@ private fun InlineImageError(
             verticalArrangement = Arrangement.spacedBy(Spacing.xs),
             modifier = Modifier.padding(horizontal = Spacing.md),
         ) {
-            Icon(
+            PlazaIcon(
                 imageVector = PlazaIcons.BrokenImage,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1068,7 +1160,7 @@ fun CodeBlockView(node: RichNode.CodeBlock) {
                 .clickable(onClickLabel = copyLabel) { copy("code", node.code, confirmation) },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
+            PlazaIcon(
                 imageVector = PlazaIcons.ContentCopy,
                 contentDescription = copyLabel,
                 // Full strength rather than the [chrome] the language tag uses: with no plate behind
@@ -1105,11 +1197,12 @@ private fun DataTable(
     onLinkClick: (String) -> Unit,
     onImageClick: (String) -> Unit,
 ) {
+    val appearance = LocalRichTextAppearance.current
     val linkStyles =
         TextLinkStyles(
             style =
             SpanStyle(
-                color = MaterialTheme.colorScheme.primary,
+                color = appearance.linkColor.takeOrElse { MaterialTheme.colorScheme.primary },
                 textDecoration = TextDecoration.Underline,
             ),
         )
@@ -1127,12 +1220,21 @@ private fun DataTable(
         content.flatten().flatten().filterIsInstance<InlineNode.QuoteRef>().associateWith { ref ->
             stringResource(Res.string.richtext_quote_reply, ref.name, ref.floor)
         }
+    val stickerFallback = stringResource(Res.string.richtext_sticker_fallback)
     val cells =
-        remember(content, linkStyles, codeBackground, linkListener, quoteLabels) {
+        remember(content, linkStyles, codeBackground, linkListener, quoteLabels, appearance.strongFontWeight, stickerFallback) {
             content.map { row ->
                 row.map { inlines ->
                     WrapCell(
-                        text = cellText(inlines, linkStyles, codeBackground, linkListener, quoteLabels),
+                        text = cellText(
+                            inlines,
+                            linkStyles,
+                            codeBackground,
+                            linkListener,
+                            quoteLabels,
+                            appearance.strongFontWeight,
+                            stickerFallback,
+                        ),
                         images =
                         inlines.filterIsInstance<InlineNode.Image>().map {
                             WrapCellImage(url = it.url, alt = it.alt)
@@ -1142,15 +1244,13 @@ private fun DataTable(
             }
         }
     val hasImages = remember(cells) { cells.any { row -> row.any { it.images.isNotEmpty() } } }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val available = maxWidth
-        val texts = remember(cells) { cells.map { row -> row.map(WrapCell::text) } }
-        val (columns, rows) = texts.asSpecTable()
-        if (!hasImages && rows.isNotEmpty() && specTableFits(columns, rows, available)) {
-            SpecTable(columns = columns, rows = rows)
-        } else {
-            WrapTable(rows = cells, onImageClick = onImageClick)
-        }
+    if (hasImages || cells.size < 2) {
+        WrapTable(rows = cells, onImageClick = onImageClick)
+        return
+    }
+    val (columns, rows) = remember(cells) { cells.map { row -> row.map(WrapCell::text) }.asSpecTable() }
+    SpecTableLayout(columns = columns, rows = rows) {
+        WrapTable(rows = cells, onImageClick = onImageClick)
     }
 }
 
@@ -1169,10 +1269,12 @@ private fun cellText(
     codeBackground: Color,
     linkListener: LinkInteractionListener,
     quoteLabels: Map<InlineNode.QuoteRef, String>,
+    strongFontWeight: FontWeight,
+    stickerFallback: String,
 ): AnnotatedString = buildAnnotatedString {
     inlines.forEach { inline ->
         when (inline) {
-            is InlineNode.Text -> withSpan(inline.style, codeBackground) { append(inline.text) }
+            is InlineNode.Text -> withSpan(inline.style, codeBackground, strongFontWeight) { append(inline.text) }
 
             is InlineNode.Link ->
                 withLink(
@@ -1182,10 +1284,10 @@ private fun cellText(
                         linkInteractionListener = linkListener,
                     ),
                 ) {
-                    withSpan(inline.style, codeBackground) { append(inline.text) }
+                    withSpan(inline.style, codeBackground, strongFontWeight) { append(inline.text) }
                 }
 
-            is InlineNode.Sticker -> append(inline.alt.orEmpty())
+            is InlineNode.Sticker -> append(inline.alt ?: stickerFallback)
 
             // Not flattened to text: the cell's images are lifted out beside this string and drawn
             // as thumbnails by [WrapTable] — see [DataTable], which routes any table holding one
@@ -1208,11 +1310,12 @@ private fun InlineText(
 ) {
     if (inlines.isEmpty()) return
 
+    val appearance = LocalRichTextAppearance.current
     val linkStyles =
         TextLinkStyles(
             style =
             SpanStyle(
-                color = MaterialTheme.colorScheme.primary,
+                color = appearance.linkColor.takeOrElse { MaterialTheme.colorScheme.primary },
                 textDecoration = TextDecoration.Underline,
             ),
         )
@@ -1281,6 +1384,7 @@ private fun InlineText(
             stickerFallback,
             linkListener,
             quoteListener,
+            appearance.strongFontWeight,
         ) {
             val ranges = mutableListOf<IntRange>()
             val built =
@@ -1329,7 +1433,7 @@ private fun InlineText(
                         when (inline) {
                             is InlineNode.Text ->
                                 appendWithPangu(inline.text, inline.style.code) {
-                                    withSpan(inline.style, codeBackground) { append(inline.text) }
+                                    withSpan(inline.style, codeBackground, appearance.strongFontWeight) { append(inline.text) }
                                 }
 
                             is InlineNode.Link ->
@@ -1341,15 +1445,17 @@ private fun InlineText(
                                             linkInteractionListener = linkListener,
                                         ),
                                     ) {
-                                        withSpan(inline.style, codeBackground) { append(inline.text) }
+                                        withSpan(inline.style, codeBackground, appearance.strongFontWeight) { append(inline.text) }
                                     }
                                 }
 
                             is InlineNode.Sticker -> {
-                                appendInlineContent(
-                                    STICKER_PREFIX + inline.url,
-                                    inline.alt ?: stickerFallback,
-                                )
+                                val label = inline.alt ?: stickerFallback
+                                if (inline.url.isEmpty()) {
+                                    append(label)
+                                } else {
+                                    appendInlineContent(STICKER_PREFIX + inline.url, label)
+                                }
                                 prevChar = '\u0000'
                                 prevIsCode = false
                             }
@@ -1405,12 +1511,17 @@ private fun InlineText(
 
     val stickerSizing = LocalStickerSizing.current
     val density = LocalDensity.current
+    val imageStickers =
+        remember(inlines) {
+            inlines.filterIsInstance<InlineNode.Sticker>().filter { it.url.isNotEmpty() }.associateBy { it.url }
+        }
     // Reads the size cache, so the first decode of a sticker this process has not seen relays out
     // the paragraph around its real size. In 统一缩限 mode the cache is not consulted and there is
     // nothing to relay out.
     val stickerBoxes =
-        inlines.filterIsInstance<InlineNode.Sticker>().associate { sticker ->
-            sticker.url to stickerSizing.boxSize(StickerSizeCache.naturalSize(sticker.url), density)
+        imageStickers.mapValues { (url, _) ->
+            val natural = if (stickerSizing.uniform) null else StickerSizeCache.naturalSize(url)
+            stickerSizing.boxSize(natural, density)
         }
     /*
      * The air a 表情's box keeps above and below the picture in it.
@@ -1432,87 +1543,70 @@ private fun InlineText(
             if (tallest <= line) 0.dp else STICKER_LINE_GAP.toDp()
         }
     val stickerContent =
-        inlines.filterIsInstance<InlineNode.Sticker>().associate { sticker ->
-            val box = stickerBoxes.getValue(sticker.url)
-            STICKER_PREFIX + sticker.url to
-                InlineTextContent(
-                    Placeholder(
-                        width = with(density) { box.width.toSp() },
-                        height = with(density) { (box.height + stickerGap * 2).toSp() },
-                        // Centred on the text, not the baseline: a box hung off the baseline would
-                        // push the whole line taller and break the 27sp rhythm. That is what keeps
-                        // the smallest 统一缩限 setting — a 20sp square — inside the line at all.
-                        placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
-                    ),
-                ) {
-                    // A sticker that fails leaves a mark, the same as a block image does. It used to
-                    // leave the 20sp box empty, which is indistinguishable from a space: a reply
-                    // that is nothing but 表情 came out blank, and 仅 Wi-Fi 加载图片 emptied every
-                    // sticker in the thread with nothing to say it had.
-                    var failure by remember(sticker.url) { mutableStateOf<StickerFailure?>(null) }
-                    val failed = failure
-                    if (failed == null) {
-                        val context = LocalPlatformContext.current
-                        val request =
-                            remember(sticker.url) {
-                                ImageRequest
-                                    .Builder(context)
-                                    .data(sticker.url)
-                                    // Decoded whole, not to the box. Before its first decode a
-                                    // sticker sits in the 20sp fallback box, and a request sized to
-                                    // that box would come back 20sp wide — natural-size mode would
-                                    // record *that* as the sticker's natural size and never grow.
-                                    // Stickers are 90px at most, so keeping them whole costs
-                                    // nothing, and it means one cached bitmap per sticker rather
-                                    // than one per slider position.
-                                    .size(CoilSize.ORIGINAL)
-                                    .build()
+        imageStickers.values.associate { sticker ->
+            val url = sticker.url
+            val content = key(url) {
+                val context = LocalPlatformContext.current
+                val request =
+                    remember(context, url) {
+                        ImageRequest
+                            .Builder(context)
+                            .data(url)
+                            // Natural-size mode learns the image's dimensions from the decode.
+                            .size(CoilSize.ORIGINAL)
+                            .build()
+                    }
+                val failure = remember { mutableStateOf<StickerFailure?>(null) }
+                // Each placeholder composes its children separately. Owning the painter here gives
+                // all occurrences of this URL in the paragraph a single decode and animation.
+                val asyncPainter =
+                    rememberAsyncImagePainter(
+                        model = request,
+                        onSuccess = { state ->
+                            failure.value = null
+                            val natural = state.result.image.naturalSize
+                            StickerSizeCache.record(url, natural.width, natural.height)
+                        },
+                        onError = { error ->
+                            failure.value = if (error.result.throwable is ImagesDeferredException) {
+                                StickerFailure.Deferred
+                            } else {
+                                StickerFailure.Failed
                             }
-                        AsyncImage(
-                            model = request,
-                            // Sticker markup often has no alt text, and an image with no
-                            // content description is silent to a screen reader.
-                            contentDescription =
-                            sticker.alt ?: stringResource(Res.string.richtext_sticker_description),
-                            onSuccess = { state ->
-                                StickerSizeCache.record(
-                                    url = sticker.url,
-                                    width = state.result.image.width,
-                                    height = state.result.image.height,
-                                )
-                            },
-                            onError = { error ->
-                                failure = if (error.result.throwable is ImagesDeferredException) {
-                                    StickerFailure.Deferred
-                                } else {
-                                    StickerFailure.Failed
-                                }
-                            },
-                            // Fits the box rather than filling its width: 统一缩限 hands every
-                            // sticker the same square, and a tall one used to be drawn to that
-                            // square's width and overdraw the lines above and below it.
-                            modifier = Modifier.fillMaxSize().padding(vertical = stickerGap),
-                        )
-                    } else {
-                        ImageFallback(
-                            modifier = Modifier.fillMaxSize().padding(vertical = stickerGap),
-                            deferred = failed == StickerFailure.Deferred,
-                        )
+                        },
+                    )
+                val painter = rememberAnimatedPainter(asyncPainter)
+                val box = stickerBoxes.getValue(url)
+                val description = sticker.alt ?: stringResource(Res.string.richtext_sticker_description)
+                remember(painter, box, density, stickerGap, description) {
+                    InlineTextContent(
+                        Placeholder(
+                            width = with(density) { box.width.toSp() },
+                            height = with(density) { (box.height + stickerGap * 2).toSp() },
+                            placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
+                        ),
+                    ) {
+                        val modifier = Modifier.fillMaxSize().padding(vertical = stickerGap)
+                        val failed = failure.value
+                        if (failed != null) {
+                            ImageFallback(modifier = modifier, deferred = failed == StickerFailure.Deferred)
+                            return@InlineTextContent
+                        }
+                        FrameAwareImage(painter = painter, contentDescription = description, modifier = modifier)
                     }
                 }
+            }
+            STICKER_PREFIX + url to content
         }
 
     var textLayoutResult by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
-    Text(
+    RichLinkText(
         text = text,
         style = style.fitStickers(stickerBoxes.values, density),
         inlineContent = stickerContent,
         onTextLayout = { textLayoutResult = it },
-        // `prefetchLinksOnPress` before the link handling, not after: the browser is told which page
-        // is coming while the finger is still down, and `LinkAnnotation` only ever reports the
-        // release.
         modifier =
-        Modifier.prefetchLinksOnPress(text) { textLayoutResult }.drawBehind {
+        Modifier.drawBehind {
             val layout = textLayoutResult ?: return@drawBehind
             val chipHeight = QUOTE_HEIGHT.toPx()
             val labelCenter = QUOTE_LABEL_CENTER.toPx()
@@ -1684,6 +1778,7 @@ private fun isHalfwidthAlnum(char: Char): Boolean =
 private inline fun AnnotatedString.Builder.withSpan(
     style: InlineStyle,
     codeBackground: Color,
+    strongFontWeight: FontWeight,
     block: AnnotatedString.Builder.() -> Unit,
 ) {
     val span =
@@ -1693,7 +1788,7 @@ private inline fun AnnotatedString.Builder.withSpan(
             // becomes weight instead, which is what the design's typography rules require.
             fontWeight =
             when {
-                style.bold -> FontWeight.Bold
+                style.bold -> strongFontWeight
                 style.italic -> FontWeight.Medium
                 else -> null
             },

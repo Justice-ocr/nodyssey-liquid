@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,24 +30,27 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
@@ -70,9 +74,14 @@ import io.github.nodyssey.data.NotificationCounts
 import io.github.nodyssey.data.NotificationSource
 import io.github.nodyssey.data.NotificationTab
 import io.github.nodyssey.data.UserSearchResult
+import io.github.nodyssey.ui.common.LocalIosPad
 import io.github.nodyssey.ui.common.SignedOutState
 import io.github.nodyssey.ui.common.SiteErrorState
+import io.github.nodyssey.ui.common.TabScaffold
+import io.github.nodyssey.ui.common.bottomWithFloatingBar
+import io.github.nodyssey.ui.common.relativeTimeLabel
 import io.github.nodyssey.ui.common.rememberTabPagerState
+import io.github.nodyssey.ui.common.siteTimeLabel
 import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.common.withoutBottom
 import io.github.nodyssey.ui.resources.Res
@@ -94,11 +103,17 @@ import io.github.nodyssey.ui.resources.notifications_messages
 import io.github.nodyssey.ui.resources.notifications_one_hand_tip
 import io.github.nodyssey.ui.resources.notifications_one_hand_tip_settings
 import io.github.nodyssey.ui.resources.tab_notifications
+import io.github.nodyssey.ui.theme.liquid.ThemeToggleButton
 import io.github.plaza.core.TimeFormat
+import io.github.plaza.designsys.component.AdaptiveGlassButton
+import io.github.plaza.designsys.component.AdaptivePullToRefreshBox
+import io.github.plaza.designsys.component.AdaptiveSegmentedTabRow
+import io.github.plaza.designsys.component.GlassAction
 import io.github.plaza.designsys.component.GroupedListItem
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
 import io.github.plaza.designsys.component.OneHandTopAppBar
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.SectionLabel
 import io.github.plaza.designsys.component.StatusAction
@@ -106,7 +121,10 @@ import io.github.plaza.designsys.component.StatusView
 import io.github.plaza.designsys.component.TabLabel
 import io.github.plaza.designsys.component.UnderlineTabRow
 import io.github.plaza.designsys.component.UserAvatar
+import io.github.plaza.designsys.component.groupedListItemColors
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
+import io.github.plaza.designsys.component.rememberPlatformHaptics
+import io.github.plaza.designsys.component.rememberReadingFlingBehavior
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Spacing
@@ -125,6 +143,7 @@ fun NotificationsRoute(
     viewModel: NotificationsViewModel,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
+    onOpenBrowser: (String) -> Unit,
     onNotificationClick: (ForumNotification) -> Unit,
     onOpenThread: (Long, String) -> Unit,
     showOneHandTip: Boolean,
@@ -145,6 +164,7 @@ fun NotificationsRoute(
         state = state,
         onSignIn = onSignIn,
         onVerify = onVerify,
+        onOpenBrowser = onOpenBrowser,
         onTabChange = viewModel::selectTab,
         onRetry = viewModel::refresh,
         onMarkAllRead = viewModel::markAllRead,
@@ -227,7 +247,7 @@ private fun OneHandTip(
                 ),
                 modifier = Modifier.align(Alignment.TopEnd).padding(Spacing.sm).size(32.dp),
             ) {
-                Icon(
+                PlazaIcon(
                     Icons.Default.Close,
                     contentDescription = stringResource(Res.string.action_close),
                     modifier = Modifier.size(18.dp),
@@ -250,6 +270,8 @@ fun NotificationsScreen(
     state: NotificationsUiState,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
+    /** Opens a readable page in the browser — the security check's way out, unlike [onVerify]. */
+    onOpenBrowser: (String) -> Unit,
     onTabChange: (NotificationTab) -> Unit,
     onRetry: () -> Unit,
     onMarkAllRead: () -> Unit,
@@ -311,39 +333,66 @@ fun NotificationsScreen(
     // It used to lift as one piece, title and tabs together, and in dark that repainted the whole
     // top of the screen a step lighter, which read as the screen changing colour rather than depth.
     val layers = LocalPlazaLayers.current
-
-    Scaffold(
-        modifier = modifier,
-        topBar = {
-            // `readableWidth` stays on the header itself: the content column below is constrained
-            // the same way, and a full-bleed bar over a centred list is the one thing this screen
-            // has never done.
-            Column(Modifier.readableWidth()) {
-                OneHandTopAppBar(
-                    title = stringResource(Res.string.tab_notifications),
-                    state = appBarState,
-                    liftOnScroll = false,
-                    blankAccessory =
-                    if (showOneHandTip) {
-                        { OneHandTip(onOpenSettings = onOpenSettings, onDismiss = onDismissOneHandTip) }
-                    } else {
-                        null
-                    },
-                    actions = {
-                        TextButton(onClick = onMarkAllRead, enabled = state.hasUnread) {
-                            Icon(
-                                PlazaIcons.DoneAll,
-                                contentDescription = null,
-                                modifier = Modifier.size(ButtonDefaults.IconSize),
-                            )
-                            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                            Text(
-                                stringResource(Res.string.notifications_mark_all_read),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            )
-                        }
-                    },
+    val title = stringResource(Res.string.tab_notifications)
+    // The top bar reads state published after each composition instead of capturing it, for the iOS
+    // Compose bug described beside 首页's (PostListScreen). Drop once that is fixed upstream.
+    val slotState = remember { mutableStateOf(state) }
+    SideEffect { slotState.value = state }
+    val currentState by slotState
+    val markAllRead: @Composable () -> Unit = {
+        val markAllReadLabel = stringResource(Res.string.notifications_mark_all_read)
+        AdaptiveGlassButton(
+            action = GlassAction(
+                label = markAllReadLabel,
+                onClick = onMarkAllRead,
+                symbol = "checkmark.circle",
+                title = markAllReadLabel,
+                enabled = currentState.hasUnread,
+            ),
+            modifier = Modifier.heightIn(min = 44.dp),
+        ) {
+            TextButton(onClick = onMarkAllRead, enabled = currentState.hasUnread) {
+                PlazaIcon(PlazaIcons.DoneAll, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                Text(
+                    markAllReadLabel,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 )
+            }
+        }
+    }
+
+    TabScaffold(
+        modifier = modifier,
+        enabled = LocalIosPad.current,
+        topBar = { wide ->
+            Column(if (wide) Modifier.fillMaxWidth() else Modifier.readableWidth()) {
+                if (wide) {
+                    TopAppBar(
+                        title = { Text(title) },
+                        actions = {
+                            ThemeToggleButton()
+                            if (currentState.isSignedIn) markAllRead()
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = layers.page),
+                    )
+                } else {
+                    OneHandTopAppBar(
+                        title = title,
+                        state = appBarState,
+                        liftOnScroll = false,
+                        blankAccessory =
+                        if (showOneHandTip) {
+                            { OneHandTip(onOpenSettings = onOpenSettings, onDismiss = onDismissOneHandTip) }
+                        } else {
+                            null
+                        },
+                        actions = {
+                            ThemeToggleButton()
+                            markAllRead()
+                        },
+                    )
+                }
                 /*
                  * Tabs rather than filter chips: the groups are pages, and a tab row is the control
                  * that says so — the indicator
@@ -354,23 +403,35 @@ fun NotificationsScreen(
                  * Drawn over an opaque strip of the page's colour, so rows scrolling up under the
                  * header do not show through between the tabs.
                  */
-                Surface(color = layers.page) {
-                    GroupTabs(
-                        tabs = tabs,
-                        currentPage = pagerState.currentPage,
-                        counts = state.counts,
-                        onTabChange = onTabChange,
-                    )
+                if (!wide || currentState.isSignedIn) {
+                    Surface(color = layers.page) {
+                        AdaptiveSegmentedTabRow(
+                            tabs =
+                            tabs.map { tab ->
+                                TabLabel(tab.label(), currentState.counts.forTab(tab).takeIf { it > 0 }?.let { unreadLabel(it, MAX_BADGE) })
+                            },
+                            selectedIndex = pagerState.currentPage,
+                            onSelect = { onTabChange(tabs[it]) },
+                            selectionFraction = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = LayerPageGutter, vertical = Spacing.xs),
+                        ) {
+                            GroupTabs(
+                                tabs = tabs,
+                                currentPage = pagerState.currentPage,
+                                counts = currentState.counts,
+                                onTabChange = onTabChange,
+                            )
+                        }
+                    }
                 }
             }
         },
-    ) { padding ->
+    ) { padding, wide ->
         // Both lists run on under the bottom bar and take its height as content padding — see
         // [withoutBottom].
-        val bottomInset = padding.calculateBottomPadding()
-        Box(
-            modifier = Modifier.padding(padding.withoutBottom()).fillMaxSize().readableWidth(),
-        ) {
+        val bottomInset = padding.bottomWithFloatingBar()
+        val contentModifier = Modifier.padding(padding.withoutBottom()).fillMaxSize()
+        Box(if (wide) contentModifier else contentModifier.readableWidth()) {
             when {
                 // Signing in is not one of the groups: with no session there is nothing to swipe
                 // between, and a pager over two empty lists would say so twice.
@@ -392,9 +453,13 @@ fun NotificationsScreen(
                         // `isEmpty` keeps the first load out of the indicator: that one already draws
                         // [LoadingState] in the middle of the screen, and a spinner above a spinner
                         // reads as two different loads.
-                        PullToRefreshBox(
+                        val pressHaptics = rememberPlatformHaptics()
+                        AdaptivePullToRefreshBox(
                             isRefreshing = state.isLoading && !state.isEmptyOf(tab),
-                            onRefresh = onRetry,
+                            onRefresh = {
+                                pressHaptics.refreshTriggered()
+                                onRetry()
+                            },
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             // Inside the refresh box rather than on the `Scaffold`, which is the
@@ -422,6 +487,7 @@ fun NotificationsScreen(
                                     conversationListState = conversationListState,
                                     onSignIn = onSignIn,
                                     onVerify = onVerify,
+                                    onOpenBrowser = onOpenBrowser,
                                     onRetry = onRetry,
                                     onNotificationClick = onNotificationClick,
                                     onConversationClick = onConversationClick,
@@ -481,6 +547,7 @@ private fun BoxScope.NotificationGroup(
     conversationListState: LazyListState,
     onSignIn: () -> Unit,
     onVerify: (String) -> Unit,
+    onOpenBrowser: (String) -> Unit,
     onRetry: () -> Unit,
     onNotificationClick: (ForumNotification) -> Unit,
     onConversationClick: (MessageConversation) -> Unit,
@@ -497,14 +564,17 @@ private fun BoxScope.NotificationGroup(
     when {
         state.isLoading && isEmpty -> LoadingState()
 
-        error != null && isEmpty ->
+        error != null && isEmpty -> {
+            val notificationsUrl = NodeSeekSite.BASE_URL + NodeSeekSite.NOTIFICATION_PATH
             SiteErrorState(
                 error = error,
                 onRetry = onRetry,
-                onOpenBrowser = { onVerify(error.webViewUrl(NodeSeekSite.BASE_URL)) },
+                onOpenBrowser = { onOpenBrowser(error.webViewUrl(notificationsUrl)) },
                 onVerify = onVerify,
                 onSignIn = onSignIn,
+                readablePageUrl = notificationsUrl,
             )
+        }
 
         // 私信 draws its own empty state, under the 新建私信 button that is the answer to it.
         tab == NotificationTab.MESSAGES ->
@@ -540,6 +610,7 @@ private fun BoxScope.NotificationGroup(
             LazyColumn(
                 // No bounce under pull-to-refresh; see the feed's list in `PostListScreen`.
                 overscrollEffect = null,
+                flingBehavior = rememberReadingFlingBehavior(),
                 modifier = Modifier.fillMaxSize(),
                 state = notificationListState,
                 contentPadding =
@@ -636,6 +707,8 @@ internal fun notificationRows(
         }
 }
 
+internal val LocalSelectedInteractionId = compositionLocalOf<String?> { null }
+
 /**
  * One interaction: who, what, where, when — and a dot while it is unread (5a).
  *
@@ -652,10 +725,15 @@ private fun NotificationRow(
     onClick: () -> Unit,
 ) {
     val sentenceStyle = MaterialTheme.typography.bodySmall
+    val selected = LocalSelectedInteractionId.current?.let { it == item.id }
     GroupedListItem(
         first = first,
         last = last,
         enabled = item.postId != null,
+        selected = selected,
+        colors = groupedListItemColors(
+            containerColor = if (selected == true) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        ),
         onClick = onClick,
         verticalAlignment = Alignment.Top,
         contentPadding = NotificationRowPadding,
@@ -765,17 +843,12 @@ internal fun timestampLabel(
     millis: Long?,
     fallback: String?,
     nowMillis: Long,
-): String? =
-    when {
-        millis == null -> fallback
-
-        else ->
-            stringResource(
-                Res.string.notification_time_pair,
-                TimeFormat.relative(millis, nowMillis),
-                TimeFormat.absolute(millis),
-            )
-    }
+): String? {
+    if (millis == null) return fallback?.let { siteTimeLabel(it) }
+    val absolute = TimeFormat.absolute(millis)
+    val relative = relativeTimeLabel(millis, nowMillis) ?: return absolute
+    return stringResource(Res.string.notification_time_pair, relative, absolute)
+}
 
 @Composable
 private fun NotificationTab.label(): String =
@@ -870,6 +943,7 @@ private fun NotificationsPreview() {
             ),
             onSignIn = {},
             onVerify = {},
+            onOpenBrowser = {},
             onTabChange = {},
             onRetry = {},
             onMarkAllRead = {},

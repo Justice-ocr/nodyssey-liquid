@@ -1,7 +1,10 @@
 package io.github.nodyssey.render
 
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
@@ -74,33 +77,59 @@ class ComposerRenderTest {
         }
     }
 
-    private fun setReply(darkTheme: Boolean) {
+    private fun setReply(darkTheme: Boolean, frostedGlass: Boolean = false) {
         composeRule.setContent {
-            PlazaTheme(darkTheme = darkTheme) {
-                ReplyComposerHost(
-                    state = REPLY,
-                    covered = false,
-                    onDismiss = {},
-                    bodyState = rememberTextFieldState(REPLY.body),
-                    onClearReplyTo = {},
-                    onPreviewChange = {},
-                    onPickImages = {},
-                    onRemoveAttachment = {},
-                    onRetryAttachment = {},
-                    onRetryFailedUploads = {},
-                    onPublish = {},
-                    onClearError = {},
-                    onSignIn = {},
-                    onVerify = {},
-                    onToolbarChange = {},
-                    onToolbarReset = {},
-                    onCreateVote = { _, _, _, _, _ -> },
-                    onDismissVoteCreation = {},
-                    payeeUid = { null },
-                    onInsertReceiveCode = { _, _, _, _ -> },
-                )
+            PlazaTheme(darkTheme = darkTheme, pureWhite = frostedGlass, frostedGlass = frostedGlass) {
+                CompositionLocalProvider(
+                    LocalContentColor provides if (frostedGlass) MaterialTheme.colorScheme.onSurface else LocalContentColor.current,
+                ) {
+                    ReplyComposerHost(
+                        state = REPLY,
+                        covered = false,
+                        onDismiss = {},
+                        bodyState = rememberTextFieldState(REPLY.body),
+                        onRemoveReplyTarget = {},
+                        onPreviewChange = {},
+                        onPickImages = {},
+                        onRemoveAttachment = {},
+                        onRetryAttachment = {},
+                        onRetryFailedUploads = {},
+                        onPublish = {},
+                        onClearError = {},
+                        onSignIn = {},
+                        onVerify = {},
+                        onToolbarChange = {},
+                        onToolbarReset = {},
+                        onCreateVote = { _, _, _, _, _ -> },
+                        onDismissVoteCreation = {},
+                        payeeUid = { null },
+                        onInsertReceiveCode = { _, _, _, _ -> },
+                    )
+                }
             }
         }
+    }
+
+    @Test
+    fun `the glass reply sheet in light`() {
+        setReply(darkTheme = false, frostedGlass = true)
+        composeRule.waitForIdle()
+        captureScreen("composer-reply-glass-light")
+    }
+
+    @Test
+    fun `the glass reply sheet in dark`() {
+        setReply(darkTheme = true, frostedGlass = true)
+        composeRule.waitForIdle()
+        captureScreen("composer-reply-glass-dark")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h960dp-land")
+    fun `the glass reply card in a wide window`() {
+        setReply(darkTheme = true, frostedGlass = true)
+        composeRule.waitForIdle()
+        captureScreen("composer-reply-glass-wide")
     }
 
     @Test
@@ -175,7 +204,10 @@ class ComposerRenderTest {
                 postId = 1L,
                 visible = true,
                 body = "不同批次这个太对了，我第一次就是同批四块一起挂了两块",
-                replyTo = FloorReference(floor = 1, author = "轻舟", excerpt = "同折腾党，电源那条深有体会。补充一点：硬盘最好分批买。"),
+                replyTargets = listOf(
+                    FloorReference(floor = 1, author = "轻舟", excerpt = "同折腾党，电源那条深有体会。补充一点：硬盘最好分批买。"),
+                    FloorReference(floor = 3, author = "another", excerpt = "我也试过这个方法。"),
+                ),
                 savedAtMillis = 1_700_000_000_000L,
             )
     }

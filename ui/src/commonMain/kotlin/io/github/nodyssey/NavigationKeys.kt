@@ -5,6 +5,7 @@ import io.github.nodyssey.data.composer.PostEditTarget
 import io.github.nodyssey.ui.login.WebViewGoal
 import io.github.nodyssey.ui.sticker.StickerAddTab
 import kotlinx.serialization.Serializable
+import kotlin.uuid.Uuid
 
 /** The four bottom-navigation destinations. */
 @Serializable
@@ -117,6 +118,15 @@ data object AboutAppKey : NavKey
 
 @Serializable
 data object AboutCommunityKey : NavKey
+
+@Serializable
+data object VpsCalculatorKey : NavKey
+
+@Serializable
+data object ServerProbeKey : NavKey
+
+@Serializable
+data class ServerProbeNodeKey(val panelId: String, val nodeId: String) : NavKey
 
 @Serializable
 data object PrivacyKey : NavKey
@@ -335,7 +345,16 @@ data object StardustKey : NavKey
 data object CommunityToolsKey : NavKey
 
 @Serializable
+data object VpsValuationKey : NavKey
+
+@Serializable
 data object MailInboxKey : NavKey
+
+@Serializable
+internal data class MailComposeKey(val generation: Long, val mailboxId: Long?, val draftId: String? = null) : NavKey
+
+@Serializable
+internal data class MailDraftsKey(val generation: Long) : NavKey
 
 /** IDs only: neither credentials nor mail content belong in a saved back stack. */
 @Serializable
@@ -385,6 +404,11 @@ data object ReportCompareKey : NavKey
 data class ImageViewerKey(
     val urls: List<String>,
     val index: Int = 0,
+    // Restore the viewer window even when process death has discarded the in-memory sheet.
+    val overConversation: Boolean = false,
+    // NavDisplay retains outgoing content during exit. A second tap on the same image needs a
+    // distinct content key so it cannot inherit that window's animation or drag offset.
+    private val instanceId: String = Uuid.random().toString(),
 ) : NavKey
 
 /**

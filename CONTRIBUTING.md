@@ -38,7 +38,7 @@ Nodyssey 欢迎 issue 和 PR。这份文档说清楚两件事：怎么把问题�
 
 ## 环境与构建
 
-需要 **JDK 21** 和 **Android SDK**（compileSdk 37、minSdk 26、targetSdk 36）。一律用仓库里的 Gradle
+需要 **JDK 21** 和 **Android SDK**（compileSdk 37.1、minSdk 26、targetSdk 36）。一律用仓库里的 Gradle
 wrapper。
 
 ```bash
@@ -46,7 +46,7 @@ wrapper。
 ./gradlew --stop
 ```
 
-debug 和 release 的 applicationId 与名称不同，可以同时装在一台机器上。
+开发包（`debug` 和 `devRelease`）装成 `io.github.nodyssey.dev`，桌面名称是「Nodyssey Dev」，和发布版的包名、数据都分开，可以同时装在一台手机上。
 
 常用命令：
 
@@ -56,6 +56,7 @@ debug 和 release 的 applicationId 与名称不同，可以同时装在一台�
 | `./gradlew testDebugUnitTest testAndroidHostTest jvmTest` | 跑全部 JVM 测试。三个名字都要写：不写模块前缀是故意的，KMP 模块没有 build type，只写 `testDebugUnitTest` 会把它们的测试静默跳过 |
 | `./gradlew :app:lintDebug` | Android lint，warning 当 error |
 | `./gradlew :app:assembleDebug` | 打 debug 包 |
+| `./gradlew :app:installDevRelease` | 把开发快包装到连着的手机上：和 release 一样开 R8 与资源压缩，用 debug 签名。看流畅度和手感用它；和 debug 包同包名同签名，可以互相覆盖，不用改版本号 |
 | `./gradlew :gallery:run` | 在桌面窗口里看 `:designsys` 的组件，不用开模拟器 |
 | `./gradlew :shared:macosArm64Test` | 在 Kotlin/Native 上再跑一遍 common 测试。只有 Mac 能跑，CI 的日常 job 不跑它 —— 它专抓「只有 JVM 才接受」的 common 代码 |
 | `./gradlew resolveAndLockAll --write-locks` | 改完依赖刷新全部 `gradle.lockfile`，要全部提交 |
@@ -192,6 +193,19 @@ Add offline cache
 - 依赖变了（lockfile 是否全部刷新并提交）
 - 登录态、Cookie、WebView 允许域名有改动
 - 抓取用的选择器有改动
+
+### 合并门槛
+
+- `dev` 和 `main` 不接受直接推送，再小的改动（一行修复、文档、CI 配置）也要走 PR。`ci.yml` 只在 PR、
+  推送 `main` 和手动触发时运行，直接推到 `dev` 的提交不会被任何检查覆盖。
+- PR **最新提交**上的 `build` 和 `device-test` 都通过才能合并。本地跑过、旧提交上通过过，都不算。
+- 检查被取消或超时按失败处理，先看日志。只有确认是环境问题（下载依赖失败、没分到机器、系统弹窗挡住
+  App）才重跑，并在 PR 里写明重跑了哪项、为什么。同一个错误连续出现两次，就不是环境问题。
+- GitHub 上跑不了的检查（比如排不上 macOS 机器的 iOS 检查），在 Mac 上跑同样的任务，把命令和结果贴进
+  PR，并写明 GitHub 上没跑。
+- 目标分支在 CI 跑完后又有改动、并且碰到了同一块代码，先把目标分支合进来（已推送的分支不要 rebase），
+  等 CI 重新跑完。
+- 真机测试是补充，代替不了 CI。
 
 ## 安全与隐私
 

@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemColors
 import androidx.compose.material3.ListItemDefaults
@@ -54,8 +53,11 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import io.github.plaza.designsys.component.PlazaIcon
+import io.github.plaza.designsys.component.rememberPlatformHaptics
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaLayers
+import io.github.plaza.designsys.theme.SurfaceHairlineWidth
 import io.github.plaza.designsys.theme.cardShadow
 
 /**
@@ -117,6 +119,7 @@ fun GroupedListItem(
     contentPadding: PaddingValues = ListItemDefaults.ContentPadding,
 ) {
     val layers = LocalPlazaLayers.current
+    val pressHaptics = rememberPlatformHaptics()
     val textStart = remember { TextStart() }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val headline: @Composable () -> Unit = {
@@ -149,75 +152,84 @@ fun GroupedListItem(
     // when ListItem takes a supporting text style of its own.
     val supporting: (@Composable () -> Unit)? =
         supportingContent?.let { content -> { ProvideTextStyle(MaterialTheme.typography.labelSmall, content) } }
-    when {
-        checked != null && onCheckedChange != null ->
-            SegmentedListItem(
-                onClick = { onCheckedChange(!checked) },
-                shapes = shapes,
-                modifier =
-                decorated.semantics {
-                    role = Role.Switch
-                    toggleableState = ToggleableState(checked)
-                },
-                enabled = enabled,
-                leadingContent = leadingContent,
-                trailingContent = trailingContent,
-                supportingContent = supporting,
-                verticalAlignment = verticalAlignment,
-                colors = colors,
-                contentPadding = contentPadding,
-                content = headline,
-            )
+    val interactive = onClick != null || onLongClick != null || (checked != null && onCheckedChange != null)
+    PressHighlight(shape, enabled = enabled && interactive) { source, highlight ->
+        when {
+            checked != null && onCheckedChange != null ->
+                SegmentedListItem(
+                    onClick = {
+                        pressHaptics.toggle()
+                        onCheckedChange(!checked)
+                    },
+                    interactionSource = source,
+                    shapes = shapes,
+                    modifier =
+                    decorated.then(highlight).semantics {
+                        role = Role.Switch
+                        toggleableState = ToggleableState(checked)
+                    },
+                    enabled = enabled,
+                    leadingContent = leadingContent,
+                    trailingContent = trailingContent,
+                    supportingContent = supporting,
+                    verticalAlignment = verticalAlignment,
+                    colors = colors,
+                    contentPadding = contentPadding,
+                    content = headline,
+                )
 
-        selected != null && onClick != null ->
-            SegmentedListItem(
-                selected = selected,
-                onClick = onClick,
-                shapes = shapes,
-                modifier = decorated,
-                enabled = enabled,
-                leadingContent = leadingContent,
-                trailingContent = trailingContent,
-                supportingContent = supporting,
-                verticalAlignment = verticalAlignment,
-                colors = colors,
-                contentPadding = contentPadding,
-                content = headline,
-            )
+            selected != null && onClick != null ->
+                SegmentedListItem(
+                    selected = selected,
+                    onClick = onClick,
+                    interactionSource = source,
+                    shapes = shapes,
+                    modifier = decorated.then(highlight),
+                    enabled = enabled,
+                    leadingContent = leadingContent,
+                    trailingContent = trailingContent,
+                    supportingContent = supporting,
+                    verticalAlignment = verticalAlignment,
+                    colors = colors,
+                    contentPadding = contentPadding,
+                    content = headline,
+                )
 
-        onClick != null || onLongClick != null ->
-            SegmentedListItem(
-                onClick = onClick ?: {},
-                shapes = shapes,
-                modifier = decorated,
-                enabled = enabled,
-                leadingContent = leadingContent,
-                trailingContent = trailingContent,
-                supportingContent = supporting,
-                verticalAlignment = verticalAlignment,
-                onLongClick = onLongClick,
-                onLongClickLabel = onLongClickLabel,
-                colors = colors,
-                contentPadding = contentPadding,
-                content = headline,
-            )
+            onClick != null || onLongClick != null ->
+                SegmentedListItem(
+                    onClick = onClick ?: {},
+                    interactionSource = source,
+                    shapes = shapes,
+                    modifier = decorated.then(highlight),
+                    enabled = enabled,
+                    leadingContent = leadingContent,
+                    trailingContent = trailingContent,
+                    supportingContent = supporting,
+                    verticalAlignment = verticalAlignment,
+                    onLongClick = onLongClick,
+                    onLongClickLabel = onLongClickLabel,
+                    colors = colors,
+                    contentPadding = contentPadding,
+                    content = headline,
+                )
 
-        // Material keeps its non-interactive segmented overload out of the common API. The
-        // content-slot `ListItem` takes the same parameters, so a row with nothing to click is laid
-        // out by the same rules as its clickable neighbours.
-        else ->
-            ListItem(
-                shapes = shapes,
-                modifier = decorated,
-                enabled = enabled,
-                leadingContent = leadingContent,
-                trailingContent = trailingContent,
-                supportingContent = supporting,
-                verticalAlignment = verticalAlignment,
-                colors = colors,
-                contentPadding = contentPadding,
-                content = headline,
-            )
+            // Material keeps its non-interactive segmented overload out of the common API. The
+            // content-slot `ListItem` takes the same parameters, so a row with nothing to click is laid
+            // out by the same rules as its clickable neighbours.
+            else ->
+                ListItem(
+                    shapes = shapes,
+                    modifier = decorated,
+                    enabled = enabled,
+                    leadingContent = leadingContent,
+                    trailingContent = trailingContent,
+                    supportingContent = supporting,
+                    verticalAlignment = verticalAlignment,
+                    colors = colors,
+                    contentPadding = contentPadding,
+                    content = headline,
+                )
+        }
     }
 }
 
@@ -367,26 +379,34 @@ private fun Modifier.groupSlice(
                     ) { this@drawWithContent.drawContent() }
                 }.cardShadow(SliceShadowShape(first, last), enabled = true)
         }
+    val outlineModifier =
+        when {
+            layers.cardBorder != null -> Modifier.groupOutline(layers.cardBorder, first, last, strokeWidth = 1.dp)
+            layers.surfaceHairline != null -> Modifier.groupOutline(layers.surfaceHairline, first, last, strokeWidth = SurfaceHairlineWidth)
+            else -> Modifier
+        }
     return shadowed
         .clip(shape)
         .background(layers.card)
-        .then(layers.cardBorder?.let { Modifier.groupOutline(it, first, last) } ?: Modifier)
+        .then(outlineModifier)
         .then(divider)
 }
 
 /**
- * 墨水屏's outline for one slice: the card's sides, plus its top or bottom only where this slice is
- * the group's end. The seam edges are drawn past the slice and clipped away, so the sides run
- * unbroken from row to row and no seam gets a rule of its own on top of the hairline.
+ * Outline for one slice (1dp in 墨水屏, 0.5dp hairline in 纯白主题): the card's sides, plus its top
+ * or bottom only where this slice is the group's end. The seam edges are drawn past the slice and
+ * clipped away, so the sides run unbroken from row to row and no seam gets a rule of its own on top
+ * of the hairline.
  */
 private fun Modifier.groupOutline(
     color: Color,
     first: Boolean,
     last: Boolean,
+    strokeWidth: Dp,
 ): Modifier =
     drawWithContent {
         drawContent()
-        val stroke = 1.dp.toPx()
+        val stroke = strokeWidth.toPx()
         val top = if (first) stroke / 2 else -stroke
         val bottom = if (last) size.height - stroke / 2 else size.height + stroke
         val outline = groupShape(first, last).createOutline(Size(size.width - stroke, bottom - top), layoutDirection, this)
@@ -456,7 +476,7 @@ fun GroupedListItemSwitch(
         enabled = enabled,
         thumbContent =
         if (checked) {
-            { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(SwitchDefaults.IconSize)) }
+            { PlazaIcon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(SwitchDefaults.IconSize)) }
         } else {
             null
         },

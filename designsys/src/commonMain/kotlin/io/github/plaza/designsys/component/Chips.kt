@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,11 +19,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.theme.LocalPlazaExtraColors
 import io.github.plaza.designsys.theme.LocalPlazaFontScale
 
@@ -59,7 +60,7 @@ fun TonalTag(
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         icon?.let {
-            Icon(it, contentDescription = null, tint = contentColor, modifier = Modifier.size(textScaledSize(TONAL_TAG_FONT_SIZE)))
+            PlazaIcon(it, contentDescription = null, tint = contentColor, modifier = Modifier.size(textScaledSize(TONAL_TAG_FONT_SIZE)))
         }
         Text(
             text = text,
@@ -138,6 +139,16 @@ enum class BadgeTone {
 @Composable
 fun BadgeChip(
     text: String,
+    tone: BadgeTone,
+    modifier: Modifier = Modifier,
+    containerBrush: Brush? = null,
+    contentColor: Color = Color.Unspecified,
+) = BadgeChip(AnnotatedString(text), tone, modifier, containerBrush, contentColor)
+
+/** A badge with separately styled facts, sharing the same shape and type as a plain badge. */
+@Composable
+fun BadgeChip(
+    text: AnnotatedString,
     tone: BadgeTone,
     modifier: Modifier = Modifier,
     containerBrush: Brush? = null,

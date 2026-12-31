@@ -13,13 +13,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -60,7 +57,9 @@ import io.github.nodyssey.ui.resources.about_install_failed_incompatible
 import io.github.nodyssey.ui.resources.about_install_failed_invalid
 import io.github.nodyssey.ui.resources.about_install_failed_storage
 import io.github.nodyssey.ui.resources.about_install_failed_unknown
+import io.github.nodyssey.ui.resources.about_ios_update_hint
 import io.github.nodyssey.ui.resources.about_licenses_hint
+import io.github.nodyssey.ui.resources.about_open_releases
 import io.github.nodyssey.ui.resources.about_project_home
 import io.github.nodyssey.ui.resources.about_theme_signature
 import io.github.nodyssey.ui.resources.about_title
@@ -88,7 +87,6 @@ import io.github.nodyssey.ui.resources.about_update_retry
 import io.github.nodyssey.ui.resources.about_update_unknown
 import io.github.nodyssey.ui.resources.about_upstream
 import io.github.nodyssey.ui.resources.about_version
-import io.github.nodyssey.ui.resources.action_back
 import io.github.nodyssey.ui.resources.settings_licenses
 import io.github.plaza.core.TimeFormat
 import io.github.plaza.core.crash.CrashReport
@@ -99,9 +97,10 @@ import io.github.plaza.core.update.UpdateCheck
 import io.github.plaza.core.update.UpdateDownload
 import io.github.plaza.core.update.UpdateFailure
 import io.github.plaza.core.update.releaseNotesText
+import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.IconBadge
 import io.github.plaza.designsys.component.LayerCard
-import io.github.plaza.designsys.component.OneHandTopAppBar
+import io.github.plaza.designsys.component.PlazaIcon
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.PlazaSpinner
 import io.github.plaza.designsys.component.SectionNote
@@ -168,22 +167,17 @@ fun AboutAppScreen(
     onExportCrashReport: (CrashReport) -> Unit,
     onClearCrashReport: () -> Unit,
     modifier: Modifier = Modifier,
+    inAppUpdatesSupported: Boolean = platformHasInAppUpdates,
+    updateChecksSupported: Boolean = platformHasUpdateChecks,
 ) {
     val appBarState = rememberOneHandAppBarState()
     Scaffold(
         modifier = modifier.nestedScroll(appBarState.nestedScrollConnection),
         topBar = {
-            OneHandTopAppBar(
+            AdaptiveTopBar(
                 title = stringResource(Res.string.about_title),
                 state = appBarState,
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(Res.string.action_back),
-                        )
-                    }
-                },
+                onBack = onBack,
             )
         },
     ) { padding ->
@@ -201,20 +195,25 @@ fun AboutAppScreen(
                 versionName = state.versionName,
                 versionCode = state.versionCode,
                 check = state.update.check,
-                onCheckUpdates = onCheckUpdates,
+                onCheckUpdates = if (updateChecksSupported) onCheckUpdates else ({ onOpenUri(AppLinks.RELEASES) }),
+                inAppUpdatesSupported = inAppUpdatesSupported,
+                updateChecksSupported = updateChecksSupported,
             )
-            state.update.available?.let { release ->
-                UpdateCard(
-                    release = release,
-                    download = state.update.download,
-                    installFailure = state.update.installFailure,
-                    needsInstallPermission = state.needsInstallPermission,
-                    onDownload = onDownloadUpdate,
-                    onCancelDownload = onCancelDownload,
-                    onInstall = onInstallUpdate,
-                    onGrantInstallPermission = onGrantInstallPermission,
-                    onOpenRelease = { onOpenUri(release.htmlUrl) },
-                )
+            if (updateChecksSupported) {
+                state.update.available?.let { release ->
+                    UpdateCard(
+                        release = release,
+                        download = state.update.download,
+                        installFailure = state.update.installFailure,
+                        needsInstallPermission = state.needsInstallPermission,
+                        onDownload = onDownloadUpdate,
+                        onCancelDownload = onCancelDownload,
+                        onInstall = onInstallUpdate,
+                        onGrantInstallPermission = onGrantInstallPermission,
+                        onOpenRelease = { onOpenUri(release.htmlUrl) },
+                        inAppUpdatesSupported = inAppUpdatesSupported,
+                    )
+                }
             }
             SettingsGroup {
                 // Above 更新日志 on purpose: a reader on this screen looking for "how does this work"
@@ -229,7 +228,8 @@ fun AboutAppScreen(
                 AboutRow(
                     title = stringResource(Res.string.about_changelog),
                     icon = PlazaIcons.History,
-                    onClick = onOpenChangelog,
+                    external = !inAppUpdatesSupported,
+                    onClick = if (inAppUpdatesSupported) onOpenChangelog else ({ onOpenUri(AppLinks.RELEASES) }),
                 )
                 AboutRow(
                     title = stringResource(Res.string.about_project_home),
@@ -313,6 +313,8 @@ private fun AppIdentity(
     versionCode: Long,
     check: UpdateCheck,
     onCheckUpdates: () -> Unit,
+    inAppUpdatesSupported: Boolean,
+    updateChecksSupported: Boolean,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm, bottom = Spacing.md),
@@ -340,10 +342,10 @@ private fun AppIdentity(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             Button(
                 onClick = onCheckUpdates,
-                enabled = check !is UpdateCheck.Checking,
+                enabled = !updateChecksSupported || check !is UpdateCheck.Checking,
                 contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
             ) {
-                if (check is UpdateCheck.Checking) {
+                if (updateChecksSupported && check is UpdateCheck.Checking) {
                     PlazaSpinner(
                         modifier = Modifier.describedAsLoading(),
                         strokeWidth = 2.dp,
@@ -351,19 +353,22 @@ private fun AppIdentity(
                         size = 18.dp,
                     )
                 } else {
-                    Icon(PlazaIcons.History, contentDescription = null, modifier = Modifier.size(18.dp))
+                    PlazaIcon(PlazaIcons.History, contentDescription = null, modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.width(Spacing.sm))
-                Text(stringResource(Res.string.about_check_updates))
+                Text(stringResource(if (updateChecksSupported) Res.string.about_check_updates else Res.string.about_open_releases))
             }
-            val highlighted = check is UpdateCheck.Available
-            Text(
-                checkSummary(check),
-                style = MaterialTheme.typography.labelSmall,
-                color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
-            )
+            if (updateChecksSupported) {
+                val highlighted = check is UpdateCheck.Available
+                Text(
+                    checkSummary(check),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            }
         }
+        if (!inAppUpdatesSupported) SectionNote(stringResource(Res.string.about_ios_update_hint))
     }
 }
 
@@ -417,6 +422,7 @@ private fun UpdateCard(
     onInstall: () -> Unit,
     onGrantInstallPermission: () -> Unit,
     onOpenRelease: () -> Unit,
+    inAppUpdatesSupported: Boolean,
 ) {
     LayerCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -428,7 +434,7 @@ private fun UpdateCard(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 ) {
-                    Icon(PlazaIcons.Download, contentDescription = null)
+                    PlazaIcon(PlazaIcons.Download, contentDescription = null)
                 }
                 Text(
                     stringResource(Res.string.about_update_new_version, release.versionName),
@@ -468,55 +474,61 @@ private fun UpdateCard(
                 )
             }
 
-            when (download) {
-                is UpdateDownload.Running -> DownloadProgress(download, onCancelDownload)
+            if (!inAppUpdatesSupported) {
+                Button(onClick = onOpenRelease, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(Res.string.about_open_releases))
+                }
+            } else {
+                when (download) {
+                    is UpdateDownload.Running -> DownloadProgress(download, onCancelDownload)
 
-                is UpdateDownload.Ready ->
-                    Button(onClick = onInstall, modifier = Modifier.fillMaxWidth()) {
-                        Text(stringResource(Res.string.about_update_install))
-                    }
+                    is UpdateDownload.Ready ->
+                        Button(onClick = onInstall, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(Res.string.about_update_install))
+                        }
 
-                else -> {
-                    if (download is UpdateDownload.Failed) {
-                        Text(
-                            failureText(download.failure),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    Button(
-                        onClick = onDownload,
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                    ) {
-                        Icon(PlazaIcons.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(Spacing.sm))
-                        Text(
-                            stringResource(
-                                if (download is UpdateDownload.Failed) {
-                                    Res.string.about_update_retry
-                                } else {
-                                    Res.string.about_update_download
-                                },
-                            ),
-                        )
+                    else -> {
+                        if (download is UpdateDownload.Failed) {
+                            Text(
+                                failureText(download.failure),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        Button(
+                            onClick = onDownload,
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                        ) {
+                            PlazaIcon(PlazaIcons.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(Spacing.sm))
+                            Text(
+                                stringResource(
+                                    if (download is UpdateDownload.Failed) {
+                                        Res.string.about_update_retry
+                                    } else {
+                                        Res.string.about_update_download
+                                    },
+                                ),
+                            )
+                        }
                     }
                 }
-            }
 
-            if (needsInstallPermission) {
-                InstallPermissionNotice(onGrantInstallPermission)
-            }
-            installFailure?.let {
-                Text(
-                    installFailureText(it),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
+                if (needsInstallPermission) {
+                    InstallPermissionNotice(onGrantInstallPermission)
+                }
+                installFailure?.let {
+                    Text(
+                        installFailureText(it),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
 
-            TextButton(onClick = onOpenRelease, modifier = Modifier.align(Alignment.End)) {
-                Text(stringResource(Res.string.about_update_open_release))
+                TextButton(onClick = onOpenRelease, modifier = Modifier.align(Alignment.End)) {
+                    Text(stringResource(Res.string.about_update_open_release))
+                }
             }
         }
     }

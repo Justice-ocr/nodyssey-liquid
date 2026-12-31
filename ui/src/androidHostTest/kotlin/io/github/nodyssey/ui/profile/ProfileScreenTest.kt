@@ -5,13 +5,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.nodyssey.ui.navigation.FloatingGlassTestContent
+import io.github.nodyssey.ui.navigation.TopLevelDestination
 import io.github.plaza.core.net.SiteError
 import io.github.plaza.designsys.theme.PlazaTheme
 import org.junit.Assert.assertEquals
@@ -29,6 +37,106 @@ import org.robolectric.annotation.GraphicsMode
 class ProfileScreenTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun `signed-in community grid exposes community tools`() {
+        var toolsOpened = false
+        composeRule.setContent {
+            PlazaTheme {
+                ProfileScreen(
+                    state = ProfileUiState(isSignedIn = true, displayName = "nodyssey_dev"),
+                    destinations = ProfileDestinations(tools = { toolsOpened = true }),
+                    onSignIn = {},
+                    onRetry = {},
+                    onOpenWebsite = {},
+                    onVerify = {},
+                    onAttendance = {},
+                    onAttendanceBoard = {},
+                )
+            }
+        }
+
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("社区工具"))
+        composeRule.onNodeWithText("社区工具").performClick()
+
+        assertTrue(toolsOpened)
+    }
+
+    @Test
+    fun `profile calculator requires both a platform destination and a signed in member`() {
+        var signedIn by mutableStateOf(true)
+        var enabled by mutableStateOf(false)
+        var opened = 0
+        composeRule.setContent {
+            PlazaTheme {
+                ProfileScreen(
+                    state = ProfileUiState(isSignedIn = signedIn, displayName = "reader"),
+                    destinations = ProfileDestinations(vpsCalculator = if (enabled) ({ opened++ }) else null),
+                    onSignIn = {},
+                    onRetry = {},
+                    onOpenWebsite = {},
+                    onVerify = {},
+                    onAttendance = {},
+                    onAttendanceBoard = {},
+                )
+            }
+        }
+
+        val grid = composeRule.onNode(hasScrollToIndexAction())
+        grid.performScrollToNode(hasText("关于社区"))
+        val label = "剩余价值\n计算器"
+        composeRule.onNodeWithText(label).assertDoesNotExist()
+        composeRule.runOnIdle { enabled = true }
+        grid.performScrollToNode(hasText(label))
+        composeRule.onNodeWithText(label).performClick()
+        assertEquals(1, opened)
+
+        composeRule.runOnIdle { signedIn = false }
+        grid.performScrollToNode(hasText("NodeSeek 邮箱"))
+        composeRule.onNodeWithText(label).assertDoesNotExist()
+    }
+
+    @Test
+    fun `profile community grid includes image host and keeps about community last`() {
+        var imageHostOpened = 0
+        composeRule.setContent {
+            PlazaTheme {
+                ProfileScreen(
+                    state = ProfileUiState(isSignedIn = true, displayName = "reader"),
+                    destinations = ProfileDestinations(
+                        vpsCalculator = {},
+                        imageHost = { imageHostOpened++ },
+                    ),
+                    onSignIn = {},
+                    onRetry = {},
+                    onOpenWebsite = {},
+                    onVerify = {},
+                    onAttendance = {},
+                    onAttendanceBoard = {},
+                )
+            }
+        }
+
+        val grid = composeRule.onNode(hasScrollToIndexAction())
+        grid.performScrollToNode(hasText("关于社区"))
+        val calculatorBounds = composeRule.onNodeWithText("剩余价值\n计算器").getUnclippedBoundsInRoot()
+        val imageHostBounds = composeRule.onNodeWithText("图床").getUnclippedBoundsInRoot()
+        val aboutBounds = composeRule.onNodeWithText("关于社区").getUnclippedBoundsInRoot()
+
+        assertTrue(
+            "calculator should precede image host",
+            calculatorBounds.top < imageHostBounds.top ||
+                (calculatorBounds.top == imageHostBounds.top && calculatorBounds.left < imageHostBounds.left),
+        )
+        assertTrue(
+            "image host should precede about community",
+            imageHostBounds.top < aboutBounds.top ||
+                (imageHostBounds.top == aboutBounds.top && imageHostBounds.left < aboutBounds.left),
+        )
+
+        composeRule.onNodeWithText("图床").performClick()
+        assertEquals(1, imageHostOpened)
+    }
 
     @Test
     fun `signed attendance shows gain and opens the board`() {
@@ -91,7 +199,7 @@ class ProfileScreenTest {
     fun `a wall refusing the sign in offers the verify button`() {
         var verified = false
         composeRule.setContent {
-            PlazaTheme {
+            FloatingGlassTestContent(TopLevelDestination.PROFILE) {
                 ProfileScreen(
                     state =
                     ProfileUiState(
@@ -112,9 +220,37 @@ class ProfileScreenTest {
         }
 
         composeRule.onNodeWithText("需要确认一下你不是机器人").assertIsDisplayed()
-        composeRule.onNodeWithText("去验证").performClick()
+        composeRule.onNodeWithText("去验证").performTouchInput { click() }
 
         assertTrue(verified)
+    }
+
+    @Test
+    fun `a network failure can retry attendance above the floating navigation`() {
+        var attendanceOpened = false
+        composeRule.setContent {
+            FloatingGlassTestContent(TopLevelDestination.PROFILE) {
+                ProfileScreen(
+                    state = ProfileUiState(
+                        isSignedIn = true,
+                        displayName = "nodyssey_dev",
+                        attendanceKnown = true,
+                        attendanceFailure = SiteError.Network,
+                    ),
+                    destinations = ProfileDestinations(),
+                    onSignIn = {},
+                    onRetry = {},
+                    onOpenWebsite = {},
+                    onVerify = {},
+                    onAttendance = { attendanceOpened = true },
+                    onAttendanceBoard = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("重试").performTouchInput { click() }
+
+        assertTrue(attendanceOpened)
     }
 
     /**

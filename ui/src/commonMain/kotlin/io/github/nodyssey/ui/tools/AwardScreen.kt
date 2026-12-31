@@ -8,13 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults.floatingToolbarVerticalNestedScroll
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -34,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.LoadStates
@@ -44,24 +41,25 @@ import androidx.paging.compose.itemKey
 import io.github.nodyssey.core.NodeSeekSite
 import io.github.nodyssey.data.FeedPost
 import io.github.nodyssey.model.PostSummary
+import io.github.nodyssey.ui.common.FabOverlayBottomClearance
 import io.github.nodyssey.ui.common.PageJumpRail
 import io.github.nodyssey.ui.common.PageJumpSheet
+import io.github.nodyssey.ui.common.ReportOverlayBottomClearance
 import io.github.nodyssey.ui.common.SiteErrorState
 import io.github.nodyssey.ui.common.describedAsLoading
 import io.github.nodyssey.ui.common.webViewUrl
 import io.github.nodyssey.ui.postlist.PostRow
 import io.github.nodyssey.ui.postlist.toSiteError
 import io.github.nodyssey.ui.resources.Res
-import io.github.nodyssey.ui.resources.action_back
 import io.github.nodyssey.ui.resources.action_retry
 import io.github.nodyssey.ui.resources.award_empty
 import io.github.nodyssey.ui.resources.award_title
 import io.github.nodyssey.ui.resources.feed_page_size_note
+import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.AppendSpinner
 import io.github.plaza.designsys.component.LayerCardGap
 import io.github.plaza.designsys.component.LayerPageGutter
 import io.github.plaza.designsys.component.LoadingState
-import io.github.plaza.designsys.component.OneHandTopAppBar
 import io.github.plaza.designsys.component.rememberOneHandAppBarState
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Sizes
@@ -80,6 +78,8 @@ fun AwardRoute(
     onBack: () -> Unit,
     onPostClick: (Long) -> Unit,
     onOpenBrowser: (String) -> Unit,
+    /** The verifying web view — a challenge is solved here, a security check is only read. */
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -92,6 +92,7 @@ fun AwardRoute(
         onPostClick = onPostClick,
         onGoToPage = viewModel::goToPage,
         onOpenBrowser = onOpenBrowser,
+        onVerify = onVerify,
         onSignIn = onSignIn,
         modifier = modifier,
     )
@@ -115,6 +116,7 @@ fun AwardScreen(
     /** Starts the list afresh at a page; see [AwardViewModel.goToPage] for when this is the answer. */
     onGoToPage: (Int) -> Unit,
     onOpenBrowser: (String) -> Unit,
+    onVerify: (String) -> Unit,
     onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -190,21 +192,15 @@ fun AwardScreen(
     val refresh = posts.loadState.refresh
     val toolbarExpanded =
         toolbarPinned || !listState.canScrollBackward || showPageSheet || refresh is LoadState.Error
+    ReportOverlayBottomClearance(if (posts.itemCount > 0 && state.totalPages > 1) FabOverlayBottomClearance else 0.dp)
 
     Scaffold(
         modifier = modifier.nestedScroll(appBarState.nestedScrollConnection),
         topBar = {
-            OneHandTopAppBar(
+            AdaptiveTopBar(
                 title = stringResource(Res.string.award_title),
                 state = appBarState,
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(Res.string.action_back),
-                        )
-                    }
-                },
+                onBack = onBack,
             )
         },
     ) { padding ->
@@ -219,15 +215,15 @@ fun AwardScreen(
 
                 posts.itemCount == 0 && refresh is LoadState.Error -> {
                     val error = refresh.error.toSiteError()
+                    val awardUrl = NodeSeekSite.BASE_URL + NodeSeekSite.awardPath(visiblePage)
                     SiteErrorState(
                         error = error,
                         onRetry = posts::retry,
                         // Named rather than reached by fallback; see the same note in `AssetsScreen`.
-                        onOpenBrowser = {
-                            onOpenBrowser(error.webViewUrl(NodeSeekSite.BASE_URL + NodeSeekSite.awardPath(visiblePage)))
-                        },
-                        onVerify = onOpenBrowser,
+                        onOpenBrowser = { onOpenBrowser(error.webViewUrl(awardUrl)) },
+                        onVerify = onVerify,
                         onSignIn = onSignIn,
+                        readablePageUrl = awardUrl,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -412,6 +408,7 @@ private fun AwardPreview() {
             onPostClick = {},
             onGoToPage = {},
             onOpenBrowser = {},
+            onVerify = {},
             onSignIn = {},
         )
     }

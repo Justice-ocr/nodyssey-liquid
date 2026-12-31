@@ -17,21 +17,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,23 +45,34 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.nodyssey.data.settings.BottomBarPosition
+import io.github.nodyssey.data.settings.BottomBarStyle
 import io.github.nodyssey.data.settings.ColorSource
 import io.github.nodyssey.data.settings.PaletteStyle
 import io.github.nodyssey.data.settings.SavedTheme
 import io.github.nodyssey.data.settings.SettingsRepository
 import io.github.nodyssey.data.settings.UserSettings
+import io.github.nodyssey.ui.common.LocalFixedBottomBarHeight
 import io.github.nodyssey.ui.common.longPressToEdit
 import io.github.nodyssey.ui.resources.Res
-import io.github.nodyssey.ui.resources.action_back
 import io.github.nodyssey.ui.resources.action_cancel
 import io.github.nodyssey.ui.resources.action_delete
 import io.github.nodyssey.ui.resources.action_done
 import io.github.nodyssey.ui.resources.action_new
 import io.github.nodyssey.ui.resources.action_rename
+import io.github.nodyssey.ui.resources.settings_bottom_bar_position
+import io.github.nodyssey.ui.resources.settings_bottom_bar_position_high
+import io.github.nodyssey.ui.resources.settings_bottom_bar_position_low
+import io.github.nodyssey.ui.resources.settings_bottom_bar_position_medium
+import io.github.nodyssey.ui.resources.settings_bottom_bar_style
+import io.github.nodyssey.ui.resources.settings_bottom_bar_style_floating
+import io.github.nodyssey.ui.resources.settings_bottom_bar_style_standard
 import io.github.nodyssey.ui.resources.settings_color_source
 import io.github.nodyssey.ui.resources.settings_color_source_custom
 import io.github.nodyssey.ui.resources.settings_color_source_preset
 import io.github.nodyssey.ui.resources.settings_color_source_wallpaper
+import io.github.nodyssey.ui.resources.settings_frosted_glass
+import io.github.nodyssey.ui.resources.settings_frosted_glass_hint
 import io.github.nodyssey.ui.resources.settings_my_themes
 import io.github.nodyssey.ui.resources.settings_my_themes_hint
 import io.github.nodyssey.ui.resources.settings_palette_style
@@ -77,8 +84,11 @@ import io.github.nodyssey.ui.settings.SettingsGroup
 import io.github.nodyssey.ui.settings.SettingsItemGap
 import io.github.nodyssey.ui.settings.SettingsMenuRow
 import io.github.nodyssey.ui.settings.SettingsPagePadding
+import io.github.plaza.designsys.component.AdaptiveTopBar
 import io.github.plaza.designsys.component.ChoiceSegments
-import io.github.plaza.designsys.component.OneHandTopAppBar
+import io.github.plaza.designsys.component.GroupedListItemSwitch
+import io.github.plaza.designsys.component.GroupedRow
+import io.github.plaza.designsys.component.PlazaFieldDefaults
 import io.github.plaza.designsys.component.PlazaIcons
 import io.github.plaza.designsys.component.SectionLabel
 import io.github.plaza.designsys.component.groupedRowTitleStyle
@@ -86,6 +96,7 @@ import io.github.plaza.designsys.component.rememberOneHandAppBarState
 import io.github.plaza.designsys.theme.LocalPlazaLayers
 import io.github.plaza.designsys.theme.PlazaTheme
 import io.github.plaza.designsys.theme.Spacing
+import io.github.plaza.designsys.theme.frostedGlassConfigurable
 import io.github.plaza.designsys.theme.readableWidth
 import org.jetbrains.compose.resources.stringResource
 
@@ -108,6 +119,9 @@ fun ThemeSettingsRoute(
         onWallpaperSeedSelected = viewModel::selectWallpaperSeed,
         onWallpaperSystemPaletteChange = viewModel::setWallpaperSystemPalette,
         onWallpaperAutoUpdateChange = viewModel::setWallpaperAutoUpdate,
+        onFrostedGlassChange = viewModel::setFrostedGlass,
+        onBottomBarStyleChange = viewModel::setBottomBarStyle,
+        onBottomBarPositionChange = viewModel::setBottomBarPosition,
         modifier = modifier,
     )
 }
@@ -140,6 +154,9 @@ fun ThemeSettingsScreen(
     onWallpaperSeedSelected: (Int) -> Unit = {},
     onWallpaperSystemPaletteChange: (Boolean) -> Unit = {},
     onWallpaperAutoUpdateChange: (Boolean) -> Unit = {},
+    onFrostedGlassChange: (Boolean) -> Unit = {},
+    onBottomBarStyleChange: (BottomBarStyle) -> Unit = {},
+    onBottomBarPositionChange: (BottomBarPosition) -> Unit = {},
 ) {
     // Which way into the colour sheet: 新建 starts a theme from nothing, so it opens with no name —
     // prefilled with the theme in use, saving under a new colour made a second theme of the same
@@ -151,17 +168,10 @@ fun ThemeSettingsScreen(
     Scaffold(
         modifier = modifier.nestedScroll(appBarState.nestedScrollConnection),
         topBar = {
-            OneHandTopAppBar(
+            AdaptiveTopBar(
                 title = stringResource(Res.string.settings_theme),
                 state = appBarState,
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(Res.string.action_back),
-                        )
-                    }
-                },
+                onBack = onBack,
             )
         },
     ) { padding ->
@@ -218,6 +228,39 @@ fun ThemeSettingsScreen(
                     onSelect = onPaletteStyleChange,
                     enabled = activePreset(settings)?.hasFixedColors != true,
                 )
+                val adjustableBottomBar = LocalFixedBottomBarHeight.current == null
+                val floatingBottomBar = !adjustableBottomBar || settings.bottomBarStyle == BottomBarStyle.FLOATING
+                val showBottomBarPosition = adjustableBottomBar && floatingBottomBar
+                if (adjustableBottomBar) {
+                    SettingsMenuRow(
+                        icon = PlazaIcons.DashboardCustomize,
+                        title = stringResource(Res.string.settings_bottom_bar_style),
+                        subtitle = stringResource(settings.bottomBarStyle.label),
+                        choices = BottomBarStyle.entries.map { it to stringResource(it.label) },
+                        selected = settings.bottomBarStyle,
+                        onSelect = onBottomBarStyleChange,
+                        last = !frostedGlassConfigurable && !showBottomBarPosition,
+                    )
+                }
+                if (frostedGlassConfigurable) {
+                    FrostedGlassRow(
+                        checked = settings.frostedGlass,
+                        enabled = !settings.einkMode && floatingBottomBar,
+                        onCheckedChange = onFrostedGlassChange,
+                        last = !showBottomBarPosition,
+                    )
+                }
+                if (showBottomBarPosition) {
+                    SettingsMenuRow(
+                        icon = PlazaIcons.VerticalAlignBottom,
+                        title = stringResource(Res.string.settings_bottom_bar_position),
+                        subtitle = stringResource(settings.bottomBarPosition.label),
+                        choices = BottomBarPosition.entries.map { it to stringResource(it.label) },
+                        selected = settings.bottomBarPosition,
+                        onSelect = onBottomBarPositionChange,
+                        last = true,
+                    )
+                }
             }
 
             SectionLabel(stringResource(Res.string.settings_theme_preview))
@@ -516,8 +559,45 @@ private fun PaletteStyleRow(
         choices = PaletteStyleChoices.map { it to stringResource(paletteStyleLabel(it)) },
         selected = selected,
         onSelect = onSelect,
-        last = true,
+        last = false,
         enabled = enabled,
+    )
+}
+
+private val BottomBarStyle.label
+    get() = when (this) {
+        BottomBarStyle.FLOATING -> Res.string.settings_bottom_bar_style_floating
+        BottomBarStyle.STANDARD -> Res.string.settings_bottom_bar_style_standard
+    }
+
+private val BottomBarPosition.label
+    get() = when (this) {
+        BottomBarPosition.LOW -> Res.string.settings_bottom_bar_position_low
+        BottomBarPosition.MEDIUM -> Res.string.settings_bottom_bar_position_medium
+        BottomBarPosition.HIGH -> Res.string.settings_bottom_bar_position_high
+    }
+
+@Composable
+private fun FrostedGlassRow(
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    last: Boolean,
+) {
+    GroupedRow(
+        icon = PlazaIcons.Palette,
+        title = stringResource(Res.string.settings_frosted_glass),
+        subtitle = stringResource(Res.string.settings_frosted_glass_hint),
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        enabled = enabled,
+        last = last,
+        trailing = {
+            GroupedListItemSwitch(
+                checked = checked && enabled,
+                enabled = enabled,
+            )
+        },
     )
 }
 
@@ -532,11 +612,13 @@ private fun RenameThemeDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(Res.string.action_rename)) },
         text = {
-            TextField(
+            OutlinedTextField(
                 value = name,
                 onValueChange = { name = it.take(SAVED_THEME_NAME_LIMIT) },
                 singleLine = true,
                 label = { Text(stringResource(Res.string.settings_seed_name)) },
+                shape = PlazaFieldDefaults.shape,
+                colors = PlazaFieldDefaults.colors(),
             )
         },
         confirmButton = {
